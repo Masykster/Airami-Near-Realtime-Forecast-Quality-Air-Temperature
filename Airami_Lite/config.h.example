@@ -1,0 +1,14 @@
+#pragma once
+// ============================================================================
+// Template konfigurasi Airami Lite
+// Salin file ini menjadi "config.h" lalu isi nilainya.
+// "config.h" di-gitignore, jadi kredensial asli tidak akan ter-commit.
+// ============================================================================
+
+#define WIFI_SSID      "NAMA_WIFI_ANDA"
+#define WIFI_PASS      "PASSWORD_WIFI_ANDA"
+
+#define BROKER_HOST    "xxxxxxx.ala.asia-southeast1.emqxsl.com"
+#define BROKER_PORT    8883
+#define BROKER_USER    "USERNAME_MQTT_ANDA"
+#define BROKER_PASS    "PASSWORD_MQTT_ANDA"

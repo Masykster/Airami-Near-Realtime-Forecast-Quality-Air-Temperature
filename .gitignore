@@ -1,0 +1,8 @@
+# Kredensial lokal (jangan pernah di-commit)
+config.h
+
+# Artefak build Arduino
+build/
+*.bin
+*.elf
+*.hex
