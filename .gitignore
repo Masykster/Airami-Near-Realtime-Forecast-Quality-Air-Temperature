@@ -6,3 +6,6 @@ build/
 *.bin
 *.elf
 *.hex
+
+# Kredensial firmware MicroPython (salin dari config.example.py)
+config.py

@@ -2,19 +2,19 @@ import time
 import network
 import ubinascii
 import machine
+import ssl
 from machine import Pin, ADC, PWM, SoftI2C
 import dht
 import framebuf
 from umqtt.simple import MQTTClient
 
 # KONFIGURASI JARINGAN & BROKER MQTT
-WIFI_SSID   = "Wokwi-GUEST"
-WIFI_PASS   = ""
-
-BROKER_HOST = "y16d2f91.ala.asia-southeast1.emqxsl.com"
-BROKER_PORT = 8883
-BROKER_USER = "adamnirvan"
-BROKER_PASS = "orichicrist"
+# Kredensial dibaca dari config.py di flash ESP32 (salin dari config.example.py).
+from config import (
+    WIFI_SSID, WIFI_PASS,
+    BROKER_HOST, BROKER_PORT, BROKER_USER, BROKER_PASS,
+    MQTT_CA_FILE,
+)
 
 DEVICE_NAME   = "esp32-lab-01"
 TOPIC_DATA    = f"iot/{DEVICE_NAME}/telemetry".encode()
@@ -389,6 +389,28 @@ def setup_wifi():
         time.sleep(0.5)
     return wlan
 
+def sync_time():
+    # Verifikasi sertifikat memeriksa masa berlaku, jadi jam RTC harus benar.
+    try:
+        import ntptime
+        ntptime.settime()
+        print("[NTP] Waktu tersinkron (UTC)")
+    except Exception as err:
+        print(f"[NTP] gagal ({err})")
+
+def make_tls_context():
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if MQTT_CA_FILE:
+        if time.localtime()[0] < 2024:  # RTC belum diset sejak boot
+            sync_time()
+        with open(MQTT_CA_FILE, "rb") as f:
+            ctx.load_verify_locations(cadata=f.read())
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    else:
+        ctx.verify_mode = ssl.CERT_NONE
+        print("[TLS] PERINGATAN: sertifikat broker tidak diverifikasi (MQTT_CA_FILE = None)")
+    return ctx
+
 def try_connect():
     try:
         print("[MQTT] Menghubungkan...", end="")
@@ -400,8 +422,7 @@ def try_connect():
             user=BROKER_USER,
             password=BROKER_PASS,
             keepalive=60,
-            ssl=True,
-            ssl_params={"server_hostname": BROKER_HOST}
+            ssl=make_tls_context(),
         )
         client.set_callback(on_mqtt_message)
         client.connect()
