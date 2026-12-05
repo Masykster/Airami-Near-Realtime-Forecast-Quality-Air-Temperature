@@ -1,4 +1,4 @@
-# Airami: Sistem IoT Pencegah Paparan Polusi Udara Dalam Ruang
+# Airami v3: Sistem IoT Pencegah Paparan Polusi Udara Dalam Ruang
 
 ![ESP32](https://img.shields.io/badge/ESP32-DevKit_C_V4-E7352C?style=flat-square&logo=espressif&logoColor=white)
 ![MicroPython](https://img.shields.io/badge/MicroPython-v1.23%2B-2B5B84?style=flat-square&logo=python&logoColor=white)
@@ -6,64 +6,86 @@
 ![Broker](https://img.shields.io/badge/Broker-EMQX-00B173?style=flat-square)
 ![Status](https://img.shields.io/badge/status-prototipe_hardware_karhutla-lightgrey?style=flat-square)
 
-Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau kualitas udara secara *real-time* dengan studi kasus mitigasi **Kebakaran Hutan dan Lahan (Karhutla)**. Sistem ini memantau lima parameter lingkungan (suhu, kelembapan, cahaya, partikulat asap $\text{PM}_{2.5}$, dan gas $\text{CO}_2$), menampilkan data secara live di OLED, mengirim telemetri JSON via MQTT ke EMQX Cloud, serta mengendalikan aktuator otomatis berupa LED, *buzzer*, dan **ventilasi servo proporsional terbalik** untuk memblokir infiltrasi asap luar ruangan.
+Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau kualitas udara secara *real-time* dengan studi kasus mitigasi **Kebakaran Hutan dan Lahan (Karhutla)**. Versi v3 memakai model **Weighted Risk Score (WRS)** lima fitur relatif dari DHT11, LDR, dan MQ-2. Data ditampilkan di OLED, dikirim sebagai telemetri JSON via MQTT TLS ke EMQX Cloud, dan aktuator (LED, *buzzer*, **fan via MOSFET**, serta **ventilasi servo proporsional terbalik**) dikendalikan otomatis di sisi *edge*.
 
 > [!NOTE]
 > Proyek ini adalah bagian dari sistem *edge-AIoT* Airami yang terintegrasi dengan dasbor analitik Google Colab (*K-Means Clustering* & *Z-Score Anomaly*) serta kendali dua arah via Bot Telegram.
 >
-> Versi simulasi Wokwi tersedia di branch [`wokwi`](../../tree/wokwi).
+> Berkas `diagram.json` disertakan agar firmware yang sama dapat dijalankan di simulasi **Wokwi** (set `DHT_TYPE = "DHT22"`).
 
 ## Fitur Utama
 
-- **Pemantauan Multi-Sensor (5 Parameter):** Membaca suhu/kelembapan (DHT11), visibilitas cahaya (LDR), partikulat asap $\text{PM}_{2.5}$ (potensiometer geser sebagai pengganti sensor debu), dan gas pembakaran (MQ-2, dikonversi menjadi estimasi $\text{CO}_2$).
-- **Filter Moving Average:** Penghalusan sinyal 3 sampel untuk meredam derau (*noise*) sensor.
-- **Kalkulasi EPA AQI & Faktor Lingkungan:** Konversi konsentrasi polutan ke indeks AQI standar US EPA yang dikalikan dengan faktor pengali termal dan kekeringan udara (*environmental multiplier*).
-- **Logika Ventilasi Proporsional Terbalik (*Reverse Proportional Control*):** Servo ventilasi terbuka penuh ($180^\circ$) saat udara bersih, menyempit secara proporsional ($150^\circ \rightarrow 30^\circ$) saat udara *SEDANG*, bersiaga ($30^\circ$) saat *Early Warning*, dan tertutup rapat ($0^\circ$) saat udara *BURUK* (asap pekat Karhutla).
-- **Deteksi Lonjakan Cepat (*Rate-of-Change Early Warning*):** Memicu peringatan dini akustik dan visual apabila terjadi kenaikan AQI mendadak ($\Delta\text{AQI} \ge 15\text{ poin/detik}$).
-- **Mode AUTO & MANUAL:** Logika berprioritas otomatis di sisi *edge* dengan fitur *auto-timeout* 5 menit pada mode manual demi keamanan penghuni.
-- **Integrasi Cloud & AI (Google Colab):** Visualisasi 4 panel grafik interaktif (Plotly), *K-Means Clustering* ($k=3$), dan deteksi anomali *Z-Score*.
-- **Bot Telegram Dua Arah:** Notifikasi darurat otomatis dengan *cooldown* 60 detik serta perintah kendali jarak jauh (`/status`, `/vent_open`, `/vent_close`, `/auto`).
+- **Model WRS v3 (5 Fitur):** Menggabungkan respons gas (`SG`), laju kenaikan gas (`SD`), suhu (`ST`), kelembapan (`SH`), dan penurunan cahaya (`SV`) menjadi satu skor 0-100.
+- **Filter Moving Average:** Penghalusan sinyal 5 sampel untuk meredam derau sensor.
+- **Kalibrasi Baseline Saat Boot:** Pemanasan heater MQ-2 selama 120 detik, lalu pengambilan baseline MQ-2 dan LDR di udara bersih.
+- **Klasifikasi Berhisteresis:** `AMAN` (< 30), `BERESIKO` (30-60), `BAHAYA` (≥ 60), dengan *override* prioritas jika `SG ≥ 85` atau `SD ≥ 85`.
+- **Ventilasi Proporsional Terbalik:** Servo terbuka penuh (180°) saat `AMAN`, menyempit (90°) saat `BERESIKO`, dan tertutup rapat (0°) saat `BAHAYA`.
+- **Fan Mitigasi:** Fan 5V/12V via MOSFET pada GPIO23 menyala saat `BAHAYA`.
+- **Mode AUTO & MANUAL:** Logika berprioritas otomatis di sisi *edge* dengan *auto-timeout* 5 menit pada mode manual demi keamanan penghuni.
+- **Integrasi Cloud & AI (Google Colab):** Visualisasi 4 panel grafik interaktif (Plotly), *K-Means Clustering* (k=3), dan deteksi anomali *Z-Score*.
+- **Bot Telegram Dua Arah:** Notifikasi darurat otomatis dengan *cooldown* 60 detik serta perintah kendali jarak jauh (`/status`, `/led_on`, `/led_off`, `/vent_open`, `/vent_close`, `/auto`, `/help`).
+
+## Model WRS v3
+
+```
+ST = clamp((T - 28) / (45 - 28) * 100)
+SH = clamp((60 - RH) / (60 - 20) * 100)
+SV = clamp((L0 - L) / LDR_reference_drop * 100)
+SG = clamp((MQ2_now - MQ2_baseline) / (MQ2_reference - MQ2_baseline) * 100)
+SD = clamp(max(0, MQ2_now - MQ2_previous) / (120 ADC/s * dt) * 100)
+
+WRS = 0.55*SG + 0.20*SD + 0.10*ST + 0.05*SH + 0.10*SV
+```
+
+| Status | Rentang WRS | LED | Servo | Fan | Buzzer |
+|---|---|---|---|---|---|
+| `AMAN` | < 30 | Hijau | 180° (buka) | Mati | Mati |
+| `BERESIKO` | 30 - 60 | Kuning | 90° (setengah) | Mati | Mati |
+| `BAHAYA` | ≥ 60 | Merah | 0° (tutup) | Nyala | Nyala |
+
+> [!WARNING]
+> `SG` dan `SD` adalah respons relatif MQ-2, **bukan ppm, PM2.5, atau CO₂**. `SV` adalah proksi penurunan cahaya, **bukan visibilitas dalam meter**. Bobot, titik referensi, dan ambang klasifikasi adalah hipotesis desain prototipe yang **wajib dikalibrasi dan divalidasi eksperimental** sebelum diklaim sebagai ambang kualitas udara resmi.
 
 ## Komponen & Wiring
 
 | Komponen | Pin Modul | Pin ESP32 | GPIO | Catatan |
 |---|---|---|---|---|
-| DHT11 (suhu & kelembapan) | VCC / GND / DATA | 3V3 / GND / D15 | 15 | Data 1-wire |
+| DHT11 (suhu & kelembapan) | VCC / GND / DATA | 3V3 / GND / D15 | 15 | Ganti `DHT_TYPE` ke `DHT22` untuk Wokwi |
 | OLED SSD1306 128x64 | VCC / GND / SCL / SDA | 3V3 / GND / D22 / D21 | 22, 21 | I2C alamat `0x3C` |
-| Slide Potentiometer (simulasi asap $\text{PM}_{2.5}$) | VCC / GND / SIG | 3V3 / GND / D33 | 33 | ADC1, input-only |
 | LDR (photoresistor / cahaya) | VCC / GND / AO | 3V3 / GND / D34 | 34 | ADC1, input-only |
-| Sensor gas MQ-2 (estimasi $\text{CO}_2$) | VCC / GND / AOUT | 5V (VIN) / GND / D35 | 35 | Heater butuh 5V; AOUT **wajib** lewat pembagi tegangan 10k/20k |
-| LED merah + resistor 220 Ω | A → GPIO, C → resistor → GND | D2 | 2 | Status BURUK / Asap Pekat |
-| LED kuning + resistor 220 Ω | A → GPIO, C → resistor → GND | D4 | 4 | Status SEDANG / Early Warning (kedip) |
-| LED hijau + resistor 220 Ω | A → GPIO, C → resistor → GND | D5 | 5 | Status BAIK / Udara Bersih |
-| Servo (ventilasi proporsional) | V+ / GND / PWM | 5V eksternal / GND bersama / D18 | 18 | PWM 50 Hz: 0° tertutup rapat, 180° terbuka penuh |
-| Buzzer pasif | 1 (GND) / 2 (sinyal) | GND / D19 | 19 | Digerakkan PWM (1500 Hz & 2000 Hz); buzzer aktif tidak bisa memainkan nada |
+| Sensor gas MQ-2 | VCC / GND / AOUT | 5V (VIN) / GND / D35 | 35 | Heater butuh 5V; AOUT **wajib** lewat pembagi tegangan 10k/20k |
+| LED merah + resistor 220 Ω | A → GPIO, C → resistor → GND | D2 | 2 | Status BAHAYA |
+| LED kuning + resistor 220 Ω | A → GPIO, C → resistor → GND | D4 | 4 | Status BERESIKO |
+| LED hijau + resistor 220 Ω | A → GPIO, C → resistor → GND | D5 | 5 | Status AMAN |
+| Servo (ventilasi proporsional) | V+ / GND / PWM | 5V eksternal / GND bersama / D18 | 18 | PWM 50 Hz: 0° tertutup, 180° terbuka |
+| Buzzer pasif | 1 (GND) / 2 (sinyal) | GND / D19 | 19 | Digerakkan PWM 1500 Hz |
+| **Fan 5V/12V via MOSFET** | Gate / Source / Drain | D23 / GND / Fan− | 23 | Gunakan MOSFET logic-level, catu terpisah, dioda flyback, GND bersama |
 
 > [!WARNING]
-> Pin GPIO ESP32 hanya tahan 3,3V. Keluaran AOUT MQ-2 dapat mencapai 5V, jadi hubungkan lewat pembagi tegangan (AOUT → 10k → D35 → 20k → GND). Servo jangan diberi daya dari pin 5V ESP32: gunakan catu 5V terpisah, satukan GND, dan pasang kapasitor 470 µF di jalur daya servo agar board tidak *reset*.
+> Pin GPIO ESP32 hanya tahan 3,3V. Keluaran AOUT MQ-2 dapat mencapai 5V, jadi hubungkan lewat pembagi tegangan (AOUT → 10k → D35 → 20k → GND). Servo dan fan jangan diberi daya dari pin 5V ESP32: gunakan catu terpisah, satukan GND, pasang kapasitor 470 µF di jalur daya servo, dan dioda flyback pada fan agar board tidak *reset*.
 
 > [!TIP]
-> Pin analog memakai kanal `ADC1` (`GPIO 33`, `34`, `35`) agar tetap terbaca saat WiFi aktif. MQ-2 adalah sensor asap/gas mudah terbakar, bukan sensor $\text{CO}_2$ sejati; nilai `co2_ppm` adalah estimasi relatif terhadap titik nol udara bersih.
+> Pin analog memakai kanal `ADC1` (`GPIO 34`, `35`) agar tetap terbaca saat WiFi aktif. `diagram.json` memakai LED biru sebagai pengganti fan karena Wokwi tidak menyediakan model fan; pada perangkat fisik GPIO23 menggerakkan gerbang MOSFET.
+>
+> Polaritas LDR berbeda antar modul. `LDR_DARK_HIGH = True` dipakai untuk modul fisik yang ADC-nya naik saat gelap; set `False` untuk Wokwi yang ADC-nya turun saat cahaya berkurang. Cek dengan menutup sensor: jika `SV` tetap 0 saat gelap, balik nilainya.
 
 ## Arsitektur Sistem
 
 ```mermaid
 flowchart LR
-    S["DHT11, LDR, Potensiometer PM2.5, Sensor Gas MQ-2"] --> F["Moving average filter (3 sampel)"]
+    S["DHT11 (T/RH), LDR, Sensor Gas MQ-2"] --> F["Moving average filter (5 sampel)"]
     F --> O["OLED SSD1306"]
-    F --> K["Multi-Sensor EPA AQI + Histeresis"]
-    CAL["Pemanasan & kalibrasi titik nol MQ-2 saat boot"] --> K
-    F --> P["Spike Early Warning (Delta AQI)"]
-    K --> A["Logika AUTO berprioritas (Reversed Servo)"]
-    P --> A
-    F --> T["Override Suhu (>32°C & Udara Bersih)"]
-    T --> A
+    F --> W["Model WRS v3 (SG, SD, ST, SH, SV)"]
+    CAL["Pemanasan & kalibrasi baseline MQ-2/LDR saat boot"] --> W
+    W --> K["Klasifikasi + histeresis + override"]
+    K --> A["Logika AUTO (Servo, Fan, LED, Buzzer)"]
     A --> L["LED Merah / Kuning / Hijau"]
     A --> Z["Buzzer Alarm"]
-    A --> V["Servo Ventilasi (0° - 180° Proporsional)"]
+    A --> V["Servo Ventilasi (0° - 180°)"]
+    A --> N["Fan via MOSFET (GPIO23)"]
     F --> M["WiFi + MQTT TLS (Port 8883)"]
     M <--> B[("Broker EMQX Cloud")]
-    B -- Telemetri JSON --> C["Google Colab (Plotly, K-Means, Z-Score)"]
+    B -- Telemetri JSON WRS --> C["Google Colab (Plotly, K-Means, Z-Score)"]
     B -- Notifikasi & Kendali --> TG["Bot Telegram (API)"]
 ```
 
@@ -78,7 +100,7 @@ flowchart LR
    esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 write_flash -z 0x1000 ESP32_GENERIC-<versi>.bin
    ```
 
-2. Salin `config.example.py` menjadi `config.py`, lalu isi WiFi dan kredensial EMQX. `config.py` sudah tercantum di `.gitignore`.
+2. Salin `config.example.py` menjadi `config.py`, lalu isi WiFi, kredensial EMQX, dan `DHT_TYPE`. `config.py` sudah tercantum di `.gitignore`.
 3. Unduh sertifikat CA dari konsol EMQX Cloud (`emqxsl-ca.crt`) agar ESP32 memverifikasi broker. Jam ESP32 disinkronkan via NTP saat boot karena verifikasi sertifikat membutuhkannya.
 4. Unggah berkas ke board dan pantau log:
 
@@ -90,9 +112,16 @@ flowchart LR
    mpremote repl
    ```
 
-Saat boot, OLED menampilkan hitung mundur pemanasan MQ-2 selama 120 detik (`GAS_WARMUP_S`), lalu mengkalibrasi titik nol gas. Nyalakan perangkat di udara bersih. MQ-2 baru sebaiknya di-*burn-in* 24 jam sebelum dipakai.
+Saat boot, OLED menampilkan hitung mundur pemanasan MQ-2 selama 120 detik (`GAS_WARMUP_S`), lalu mengkalibrasi baseline gas dan cahaya. Nyalakan perangkat di udara bersih. MQ-2 baru sebaiknya di-*burn-in* 24 jam sebelum dipakai.
 
 Bila port `/dev/ttyUSB0` tidak muncul, pastikan driver `cp210x` termuat (`lsmod | grep cp210x`); bila muncul tetapi akses ditolak, tambahkan pengguna ke grup `uucp` (Arch/CachyOS) atau `dialout` (Debian/Ubuntu).
+
+## Menjalankan di Wokwi
+
+1. Buat proyek ESP32 MicroPython di [Wokwi](https://wokwi.com/) dan impor `diagram.json` serta `main.py`.
+2. Buat `config.py` di proyek Wokwi dengan `WIFI_SSID = "Wokwi-GUEST"`, `WIFI_PASS = ""`, kredensial EMQX, `MQTT_CA_FILE`, `DHT_TYPE = "DHT22"`, dan `LDR_DARK_HIGH = False`.
+3. Untuk uji tanpa cloud, isi kredensial apa adanya; koneksi MQTT akan gagal tetapi kontrol lokal (OLED, LED, servo, buzzer, fan) tetap berjalan.
+4. Setelah boot, geser slider MQ-2 ke atas untuk menaikkan `SG`/`SD`, turunkan cahaya LDR untuk menaikkan `SV`, dan ubah suhu/kelembapan DHT22 untuk `ST`/`SH`.
 
 ## Dasbor Google Colab
 
@@ -106,3 +135,35 @@ Buka [`Smart_Environment_Monitor_&_Remote_LED_Control.ipynb`](Smart_Environment_
 | `TELEGRAM_CHAT_ID` | ID chat penerima notifikasi |
 
 Jalankan semua sel. Dasbor menunggu telemetri pertama di topik `iot/esp32-lab-01/telemetry`, lalu memperbarui grafik setiap ada data baru dan melayani perintah Bot Telegram.
+
+### Format Telemetri
+
+```json
+{
+  "temperature": 30.1,
+  "humidity": 58,
+  "light": 1820,
+  "mq2": 940,
+  "sg": 12.5,
+  "sd": 3.2,
+  "st": 12.4,
+  "sh": 4.0,
+  "sv": 8.7,
+  "wrs": 10.1,
+  "status": "AMAN",
+  "led": "GREEN",
+  "vent": "OPEN_CLEAN(180)",
+  "servo_angle": 180,
+  "fan": false,
+  "mode": "AUTO"
+}
+```
+
+## Catatan Kalibrasi & Keselamatan
+
+- Baseline MQ-2/LDR diambil saat boot; mulai dari kondisi bersih/normal.
+- `MQ2_REFERENCE_SPAN_DEFAULT = 1800` adalah nilai sementara. Ganti dengan titik respons tinggi yang terukur.
+- `LDR_DROP_REFERENCE_RATIO = 0.60` adalah asumsi default. Ganti dengan kondisi gelap/asap terukur.
+- `120 ADC/s` adalah referensi laju awal, bukan ambang asap fisik yang dipublikasikan.
+- Bobot dan ambang WRS adalah hipotesis rekayasa AIRAMI, bukan batas AQI resmi.
+- Selama kabut asap luar ruangan, membuang udara dalam ruangan dapat menarik udara tercemar masuk. Ventilasi nyata memerlukan filtrasi dan jalur udara yang dirancang aman.

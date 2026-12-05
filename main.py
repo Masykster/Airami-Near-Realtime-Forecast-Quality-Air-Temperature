@@ -8,78 +8,106 @@ import dht
 import framebuf
 from umqtt.simple import MQTTClient
 
+import config as _cfg
+
 # KONFIGURASI JARINGAN & BROKER MQTT
 # Kredensial dibaca dari config.py di flash ESP32 (salin dari config.example.py).
-from config import (
-    WIFI_SSID, WIFI_PASS,
-    BROKER_HOST, BROKER_PORT, BROKER_USER, BROKER_PASS,
-    MQTT_CA_FILE,
-)
+WIFI_SSID   = _cfg.WIFI_SSID
+WIFI_PASS   = _cfg.WIFI_PASS
+BROKER_HOST = _cfg.BROKER_HOST
+BROKER_PORT = _cfg.BROKER_PORT
+BROKER_USER = _cfg.BROKER_USER
+BROKER_PASS = _cfg.BROKER_PASS
+MQTT_CA_FILE = _cfg.MQTT_CA_FILE
+
+# "DHT11" untuk perangkat fisik, "DHT22" untuk simulasi Wokwi.
+# config.py lama tanpa DHT_TYPE tetap jalan (default DHT11).
+DHT_TYPE = getattr(_cfg, "DHT_TYPE", "DHT11")
+
+# Polaritas LDR: True jika ADC naik saat gelap (modul fisik LM393),
+# False untuk Wokwi (ADC turun saat cahaya berkurang).
+LDR_DARK_HIGH = getattr(_cfg, "LDR_DARK_HIGH", True)
 
 DEVICE_NAME   = "esp32-lab-01"
 TOPIC_DATA    = f"iot/{DEVICE_NAME}/telemetry".encode()
 TOPIC_CONTROL = f"iot/{DEVICE_NAME}/cmd/led".encode()
 
-# KONFIGURASI PIN
-PIN_DHT     = 15
-PIN_LED_R   = 2    # Merah  (Buruk / Bahaya Karhutla)
-PIN_LED_Y   = 4    # Kuning (Sedang / Waspada)
-PIN_LED_G   = 5    # Hijau  (Baik / Udara Bersih)
-PIN_SMOKE   = 33   # Sensor Partikel Asap PM2.5 (Slide Potentiometer)
-PIN_LDR     = 34   # Sensor Cahaya (Visibilitas Kabut Asap)
-PIN_GAS     = 35   # Sensor Gas Pembakaran CO2 (MQ-2)
-PIN_SERVO   = 18
-PIN_BUZZER  = 19
+# KONFIGURASI PIN (AIRAMI v3: tanpa potensiometer PM2.5)
+PIN_DHT     = 15   # DHT11 fisik / DHT22 Wokwi
+PIN_LED_R   = 2    # Merah  (BAHAYA / Asap Pekat)
+PIN_LED_Y   = 4    # Kuning (BERESIKO / Waspada)
+PIN_LED_G   = 5    # Hijau  (AMAN / Udara Bersih)
+PIN_LDR     = 34   # Sensor cahaya (ADC1, input-only)
+PIN_GAS     = 35   # Sensor gas MQ-2 (ADC1, input-only)
+PIN_FAN     = 23   # Fan via MOSFET (bukan dummy LED)
+PIN_SERVO   = 18   # Ventilasi proporsional
+PIN_BUZZER  = 19   # Buzzer pasif (PWM)
 PIN_SCL     = 22
 PIN_SDA     = 21
 
-# PARAMETER SISTEM & AMBANG BATAS AQI (Jurnal Azizah et al., 2025)
-READ_MS           = 1000     
-PUB_MS            = 5000     
-RETRY_MS          = 5000     
-BLINK_MS          = 250     
-FILTER_SIZE       = 3
+# PARAMETER SISTEM (AIRAMI v3 - WRS)
+READ_MS           = 2500     # Interval sampling
+PUB_MS            = 5000     # Interval publish MQTT
+RETRY_MS          = 5000     # Interval reconnect MQTT
+FILTER_SIZE       = 5        # Moving average 5 sampel
 GAS_WARMUP_S      = 120      # Pemanasan heater MQ-2 sebelum kalibrasi titik nol
+MANUAL_TIMEOUT_MS = 300000   # Auto-timeout mode MANUAL (5 menit)
 
-AQI_TH_SEDANG     = 51       # AQI 51-100: Moderate
-AQI_TH_BURUK      = 101      # AQI >= 101: Unhealthy
-HYST_AQI          = 4        # Histeresis AQI
+# Baseline & referensi kalibrasi (lihat README untuk catatan validasi)
+CALIBRATION_SAMPLES      = 12
+CALIBRATION_DELAY_MS     = 200
+TEMP_MIN_C               = 28.0
+TEMP_MAX_C               = 45.0
+RH_WET                   = 60.0
+RH_DRY                   = 20.0
+MQ2_REFERENCE_SPAN_DEFAULT = 1800.0
+MQ2_RATE_REFERENCE_ADC_PER_SEC = 120.0
+LDR_DROP_REFERENCE_RATIO = 0.60
 
-WARN_DELTA_AQI    = 15       # Lonjakan AQI mendadak (>= 15 poin/detik)
-WARN_HOLD_MS      = 10000    
-TEMP_HOT          = 32.0     
-MANUAL_TIMEOUT_MS = 300000   
+# Bobot WRS v3 (jumlah = 1.00)
+W_SG = 0.55
+W_SD = 0.20
+W_ST = 0.10
+W_SH = 0.05
+W_SV = 0.10
+
+# Ambang klasifikasi & override prioritas
+RISK_THRESHOLD       = 30.0
+DANGER_THRESHOLD     = 60.0
+RISK_CLEAR_THRESHOLD = 27.0
+DANGER_CLEAR_THRESHOLD = 57.0
+OVERRIDE_THRESHOLD   = 85.0
 
 # STATE SISTEM
 system_mode   = "AUTO"
 manual_since  = 0
 led_state     = "GREEN"
 vent_state    = "OPEN_CLEAN(180)"
-servo_angle   = -1     
+fan_state     = False
+servo_angle   = -1
 
-gas_zero_adc  = 0            # Titik nol ADC MQ-2 (udara bersih) hasil kalibrasi saat boot
-prev_aqi_val  = None 
-early_warning = False
-warn_until    = 0
+baseline_mq2 = 0.0
+baseline_ldr = 0.0
+mq2_reference_adc = 0.0
+ldr_reference_drop = 0.0
+previous_mq2 = None
+previous_sample_ms = None
 
-# Data sensor (5 Parameter) & hasil klasifikasi
+current_status = "AMAN"
+
+# Data sensor (5 fitur WRS)
 temp       = 0.0
 hum        = 0.0
-light_val  = 0
-pm25_val   = 0.0
-co2_val    = 400
-env_factor = 1.0
-aqi_val    = 0
-smoke_stat = "AMAN"
-air_stat   = "BAIK"
-have_data  = False
+ldr_value  = 0.0
+mq2_value  = 0.0
+ST = SH = SV = SG = SD = WRS = 0.0
 
-# Status koneksi
+have_data  = False
 mqtt_client = None
 mqtt_ok     = False
 
-# Buffer moving average untuk kelima parameter
-buf_temp, buf_hum, buf_light, buf_smoke, buf_gas = [], [], [], [], []
+# Buffer moving average
+buf_temp, buf_hum, buf_ldr, buf_mq2 = [], [], [], []
 
 # DRIVER OLED SSD1306
 class OledSSD1306(framebuf.FrameBuffer):
@@ -112,14 +140,12 @@ class OledSSD1306(framebuf.FrameBuffer):
         self.i2c.writeto(self.addr, b"\x40" + self.buffer)
 
 # INISIALISASI SENSOR & AKTUATOR
-dht_sensor = dht.DHT11(Pin(PIN_DHT))
+dht_sensor = dht.DHT22(Pin(PIN_DHT)) if DHT_TYPE.upper() == "DHT22" else dht.DHT11(Pin(PIN_DHT))
+
 led_r = Pin(PIN_LED_R, Pin.OUT, value=0)
 led_y = Pin(PIN_LED_Y, Pin.OUT, value=0)
 led_g = Pin(PIN_LED_G, Pin.OUT, value=0)
-
-smoke_adc = ADC(Pin(PIN_SMOKE))
-smoke_adc.atten(ADC.ATTN_11DB)
-smoke_adc.width(ADC.WIDTH_12BIT)
+fan   = Pin(PIN_FAN, Pin.OUT, value=0)
 
 ldr_adc = ADC(Pin(PIN_LDR))
 ldr_adc.atten(ADC.ATTN_11DB)
@@ -130,11 +156,20 @@ gas_adc.atten(ADC.ATTN_11DB)
 gas_adc.width(ADC.WIDTH_12BIT)
 
 servo_pwm = PWM(Pin(PIN_SERVO), freq=50)
-buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1000, duty=0)
+buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1200, duty=0)
 i2c_bus = SoftI2C(scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=400000)
 oled = OledSSD1306(128, 64, i2c_bus, addr=0x3C)
 
 # FUNGSI BANTU AKTUATOR & MATEMATIKA
+def clamp(x, lo=0.0, hi=100.0):
+    return max(lo, min(hi, x))
+
+def moving_average(buf, new_val):
+    buf.append(new_val)
+    if len(buf) > FILTER_SIZE:
+        buf.pop(0)
+    return sum(buf) / len(buf)
+
 def set_servo_angle(angle):
     """Set sudut servo 0-180. 0 = Ventilasi Tertutup, 180 = Terbuka Penuh."""
     global servo_angle
@@ -144,7 +179,7 @@ def set_servo_angle(angle):
     servo_angle = angle
     servo_pwm.duty(int(26 + (angle / 180.0) * 102))
 
-def set_buzzer(active, freq=1200):
+def set_buzzer(active, freq=1500):
     if active:
         buzzer_pwm.freq(freq)
         buzzer_pwm.duty(512)
@@ -156,26 +191,20 @@ def set_leds(r, y, g):
     led_y.value(y)
     led_g.value(g)
 
-def moving_average(buf, new_val):
-    buf.append(new_val)
-    if len(buf) > FILTER_SIZE:
-        buf.pop(0)
-    return sum(buf) / len(buf)
+def set_fan(active):
+    global fan_state
+    fan_state = bool(active)
+    fan.value(1 if fan_state else 0)
 
-def map_value(x, in_min, in_max, out_min, out_max):
-    if in_max == in_min:
-        return out_min
-    val = int((x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min)
-    return max(min(val, out_max), out_min)
+# PEMANASAN & KALIBRASI BASELINE MQ-2 / LDR SAAT BOOT
+def calibrate_baseline():
+    """
+    Heater MQ-2 butuh pemanasan sebelum bacaannya stabil. Setelah
+    GAS_WARMUP_S detik, rata-rata ADC dijadikan baseline udara bersih.
+    Perangkat harus dinyalakan di udara bersih agar baseline benar.
+    """
+    global baseline_mq2, baseline_ldr, mq2_reference_adc, ldr_reference_drop
 
-# PEMANASAN & KALIBRASI TITIK NOL MQ-2 SAAT BOOT
-def calibrate_gas_zero():
-    """
-    Heater MQ-2 butuh waktu pemanasan sebelum bacaannya stabil. Setelah
-    GAS_WARMUP_S detik, rata-rata bacaan ADC dijadikan titik 400 ppm.
-    Perangkat harus dinyalakan di udara bersih agar titik nol benar.
-    """
-    global gas_zero_adc
     print(f"[BOOT] Pemanasan MQ-2 selama {GAS_WARMUP_S} s...")
     for remaining in range(GAS_WARMUP_S, 0, -1):
         oled.fill(0)
@@ -185,151 +214,115 @@ def calibrate_gas_zero():
         time.sleep(1)
 
     oled.fill(0)
-    oled.text("Kalibrasi Sensor", 0, 15)
+    oled.text("Kalibrasi baseline", 0, 15)
+    oled.text("Udara harus bersih", 0, 30)
     oled.show()
-    total = 0
-    for _ in range(10):
-        total += gas_adc.read()
-        time.sleep(0.2)
-    gas_zero_adc = int(total / 10)
-    print(f"[BOOT] Titik nol ADC MQ-2 dikalibrasi pada: {gas_zero_adc}")
 
-# PERHITUNGAN KLASIFIKASI 5 PARAMETER (PM2.5, CO2, SUHU, HUMIDITY, CAHAYA)
-def calculate_aqi_pm25(pm25):
-    """1. Sub-Indeks Parameter Asap PM2.5 sesuai Tabel 1 & 5 Jurnal."""
-    breakpoints = [
-        (0.0, 12.0, 0, 50),        # Good (Baik)
-        (12.1, 35.4, 51, 100),     # Moderate (Sedang)
-        (35.5, 55.4, 101, 150),    # Unhealthy for Sensitive Groups
-        (55.5, 150.4, 151, 200),   # Unhealthy
-        (150.5, 250.4, 201, 300),  # Very Unhealthy
-        (250.5, 500.0, 301, 500)   # Hazardous
-    ]
-    c = max(0.0, min(pm25, 500.0))
-    for c_low, c_high, i_low, i_high in breakpoints:
-        if c <= c_high:
-            return int(((i_high - i_low) / (c_high - c_low)) * (c - c_low) + i_low)
-    return 500
+    total_mq = 0
+    total_ldr = 0
+    for _ in range(CALIBRATION_SAMPLES):
+        total_mq += gas_adc.read()
+        # Polaritas LDR ditangani di calc_SV (lihat LDR_DARK_HIGH).
+        total_ldr += ldr_adc.read()
+        time.sleep_ms(CALIBRATION_DELAY_MS)
 
-def calculate_aqi_co2(co2_ppm):
-    """
-    2. Sub-Indeks Parameter Gas CO2 sesuai Gambar 4 & 7 Jurnal:
-    - 400 - 700 ppm  -> AQI 0 - 50 (Baik)
-    - 701 - 1200 ppm -> AQI 51 - 100 (Sedang; di jurnal 850 ppm = AQI 75)
-    - 1201 - 3000 ppm -> AQI 101 - 300 (Buruk)
-    """
-    if co2_ppm <= 700:
-        return map_value(co2_ppm, 400, 700, 0, 50)
-    elif co2_ppm <= 1200:
-        return map_value(co2_ppm, 701, 1200, 51, 100)
+    baseline_mq2 = total_mq / CALIBRATION_SAMPLES
+    baseline_ldr = total_ldr / CALIBRATION_SAMPLES
+
+    # Referensi awal bersifat sementara; ganti dengan hasil uji terkontrol.
+    mq2_reference_adc = min(4095.0, baseline_mq2 + MQ2_REFERENCE_SPAN_DEFAULT)
+    ldr_reference_drop = max(1.0, baseline_ldr * LDR_DROP_REFERENCE_RATIO)
+
+    print("BASELINE MQ2 ADC:", baseline_mq2)
+    print("BASELINE LDR ADC:", baseline_ldr)
+    print("MQ2 reference ADC:", mq2_reference_adc)
+    print("LDR reference drop:", ldr_reference_drop)
+    print("NOTE: WRS adalah indeks relatif, bukan ppm / PM2.5 / visibilitas meter.")
+
+# PERHITUNGAN LIMA FITUR WRS (AIRAMI v3)
+def calc_ST(t):
+    # ST = clamp((T - 28) / (45 - 28) * 100)
+    return clamp((t - TEMP_MIN_C) * 100.0 / (TEMP_MAX_C - TEMP_MIN_C))
+
+def calc_SH(rh):
+    # SH = clamp((60 - RH) / (60 - 20) * 100)
+    return clamp((RH_WET - rh) * 100.0 / (RH_WET - RH_DRY))
+
+def calc_SV(ldr_now):
+    # SV = clamp((L0 - L) / LDR_reference_drop * 100)
+    # Arah "gelap" mengikuti polaritas modul LDR:
+    # - LDR_DARK_HIGH=True  (fisik): ADC naik saat cahaya berkurang
+    # - LDR_DARK_HIGH=False (Wokwi): ADC turun saat cahaya berkurang
+    if LDR_DARK_HIGH:
+        drop = max(0.0, ldr_now - baseline_ldr)
     else:
-        return map_value(co2_ppm, 1201, 3000, 101, 300)
+        drop = max(0.0, baseline_ldr - ldr_now)
+    return clamp(drop * 100.0 / ldr_reference_drop)
 
-def calculate_multisensor_aqi(pm25, co2_ppm, t, h, light):
-    """
-    Menggabungkan ke-5 parameter:
-    - PM2.5 (Asap) & CO2 (Gas) sebagai indeks polutan dasar
-    - Suhu (t), Kelembapan (h), dan Cahaya (light) sebagai pengali risiko Karhutla
-    """
-    global env_factor
-    aqi_pm  = calculate_aqi_pm25(pm25)
-    aqi_gas = calculate_aqi_co2(co2_ppm)
+def calc_SG(mq2_now):
+    # SG = clamp((ADC_now - ADC0) / (ADC_ref - ADC0) * 100)
+    denominator = max(1.0, mq2_reference_adc - baseline_mq2)
+    return clamp((mq2_now - baseline_mq2) * 100.0 / denominator)
 
-    # Jika salah satu polutan ekstrem, gunakan nilai tertinggi; jika normal, gunakan rata-rata berbobot
-    if aqi_pm >= 101 or aqi_gas >= 101:
-        base_aqi = max(aqi_pm, aqi_gas)
-    else:
-        base_aqi = (0.6 * aqi_pm) + (0.4 * aqi_gas)
+def calc_SD(mq2_now, mq2_prev, dt_seconds):
+    # SD = clamp(max(0, ADC_now - ADC_prev) / (Rref * dt) * 100)
+    if mq2_prev is None or dt_seconds <= 0:
+        return 0.0
+    rise = max(0.0, mq2_now - mq2_prev)
+    return clamp(rise * 100.0 / (MQ2_RATE_REFERENCE_ADC_PER_SEC * dt_seconds))
 
-    # Hitung Faktor Lingkungan dari Suhu, Kelembapan, dan Cahaya (Visibilitas)
-    factor = 1.0
-    
-    # Parameter 3: Suhu (Panas ekstrem > 33C meningkatkan risiko Karhutla +10%)
-    if t > 33.0:
-        factor += 0.10
-        
-    # Parameter 4: Kelembapan (Udara kering < 45% membuat asap bertahan di udara +10%)
-    if h < 45.0:
-        factor += 0.10
-    elif h > 70.0:
-        factor -= 0.05  # Kelembapan tinggi membantu mengendapkan partikel
-        
-    # Parameter 5: Cahaya/LDR (Visibilitas rendah < 1200 saat ada polutan = Kabut Asap Pekat +15%)
-    if light < 1200 and base_aqi > 30:
-        factor += 0.15
+def calc_WRS():
+    # WRS = 0.55*SG + 0.20*SD + 0.10*ST + 0.05*SH + 0.10*SV
+    return (W_SG * SG + W_SD * SD + W_ST * ST +
+            W_SH * SH + W_SV * SV)
 
-    env_factor = round(factor, 2)
-    final_aqi = int(min(500, max(0, base_aqi * env_factor)))
-    return final_aqi
+# KLASIFIKASI WRS
+def classify(score, old_status, sg, sd):
+    # Respons MQ-2 tinggi / kenaikan cepat punya prioritas.
+    if sg >= OVERRIDE_THRESHOLD or sd >= OVERRIDE_THRESHOLD:
+        return "BAHAYA"
 
-def evaluate_smoke_status(pm25, co2_ppm, light):
-    """Menentukan status kepekatan asap dari PM2.5, CO2, dan visibilitas cahaya."""
-    if pm25 >= 35.5 or co2_ppm >= 1201 or (pm25 >= 25.0 and light < 1000):
-        return "PEKAT"
-    elif pm25 >= 12.1 or co2_ppm >= 701:
-        return "TIPIS"
+    # Histeresis saat pemulihan: tahan status lama sampai turun melewati
+    # ambang clear (BAHAYA < 57, BERESIKO < 27).
+    if old_status == "BAHAYA" and score >= DANGER_CLEAR_THRESHOLD:
+        return "BAHAYA"
+    if old_status == "BERESIKO" and score >= RISK_CLEAR_THRESHOLD:
+        return "BERESIKO"
+
+    # Eskalasi / status awal.
+    if score >= DANGER_THRESHOLD:
+        return "BAHAYA"
+    if score >= RISK_THRESHOLD:
+        return "BERESIKO"
     return "AMAN"
-
-def update_air_status(stat, aqi):
-    """Klasifikasi status udara (BAIK, SEDANG, BURUK) dengan histeresis."""
-    if stat == "BAIK":
-        if aqi >= AQI_TH_BURUK:
-            return "BURUK"
-        if aqi >= AQI_TH_SEDANG:
-            return "SEDANG"
-        return "BAIK"
-    if stat == "SEDANG":
-        if aqi >= AQI_TH_BURUK:
-            return "BURUK"
-        if aqi < AQI_TH_SEDANG - HYST_AQI:
-            return "BAIK"
-        return "SEDANG"
-    if aqi < AQI_TH_BURUK - HYST_AQI:
-        if aqi < AQI_TH_SEDANG - HYST_AQI:
-            return "BAIK"
-        return "SEDANG"
-    return "BURUK"
 
 # LOGIKA OTOMATIS MITIGASI KARHUTLA
 def apply_auto():
     global led_state, vent_state
 
-    if air_stat == "BURUK" or smoke_stat == "PEKAT":
+    if current_status == "BAHAYA":
         set_leds(1, 0, 0)
         led_state = "RED"
-        angle = 0  # TUTUP RAPAT ventilasi (0 deg) agar asap tidak masuk
+        angle = 0  # TUTUP RAPAT ventilasi agar asap tidak masuk
         vent_state = "CLOSED_SMOKE(0)"
+        set_fan(True)
         set_buzzer(True, 1500)
 
-    elif early_warning:
-        led_r.value(0)
-        led_g.value(0)
-        led_state = "WARNING_BLINK"
-        angle = 30 # Siaga tutup (30 deg) karena lonjakan mendadak
-        vent_state = "PRE-CLOSE(30)"
-        set_buzzer(True, 2000)
-
-    elif air_stat == "SEDANG" or smoke_stat == "TIPIS":
+    elif current_status == "BERESIKO":
         set_leds(0, 1, 0)
         led_state = "YELLOW"
-        # Semakin tinggi AQI (51 -> 100), sudut servo semakin menutup (150 -> 30 deg)
-        closing_offset = map_value(aqi_val, AQI_TH_SEDANG, AQI_TH_BURUK, 30, 150)
-        angle = 180 - closing_offset
-        vent_state = f"PROP_CLOSE({angle})"
+        angle = 90  # Ventilasi menyempit sebagian
+        vent_state = "PART_CLOSE(90)"
+        set_fan(False)
         set_buzzer(False)
 
-    else: # Udara BAIK & AMAN
+    else:  # AMAN
         set_leds(0, 0, 1)
         led_state = "GREEN"
-        angle = 180 # BUKA PENUH (180 deg)
+        angle = 180  # BUKA PENUH
         vent_state = "OPEN_CLEAN(180)"
+        set_fan(False)
         set_buzzer(False)
-
-    # Parameter Suhu juga mengontrol servo: jika suhu ruangan panas (>32C) 
-    # dan udara luar masih BERSIH, pastikan ventilasi terbuka penuh (180 deg)
-    if temp > TEMP_HOT and air_stat == "BAIK" and smoke_stat == "AMAN" and not early_warning:
-        angle = 180
-        vent_state = "TEMP_OPEN(180)"
 
     set_servo_angle(angle)
 
@@ -361,7 +354,7 @@ def on_mqtt_message(topic, msg_bytes):
     if cmd == "MODE_AUTO":
         system_mode = "AUTO"
         if have_data:
-            apply_auto()         
+            apply_auto()
     elif cmd == "MODE_MANUAL":
         enter_manual()
         set_buzzer(False)
@@ -450,12 +443,13 @@ def close_mqtt():
     mqtt_client = None
     mqtt_ok = False
 
-# PEMBACAAN 5 SENSOR & PERHITUNGAN KLASIFIKASI
+# PEMBACAAN 5 SENSOR & PERHITUNGAN WRS
 def read_sensors(now):
-    global temp, hum, light_val, pm25_val, co2_val, aqi_val, smoke_stat, air_stat
-    global prev_aqi_val, early_warning, warn_until, have_data
+    global temp, hum, ldr_value, mq2_value
+    global ST, SH, SV, SG, SD, WRS, current_status
+    global previous_mq2, previous_sample_ms, have_data
 
-    # 1 & 2. Baca Suhu dan Kelembapan (DHT11)
+    # 1 & 2. Suhu dan kelembapan (DHT11 fisik / DHT22 Wokwi)
     try:
         dht_sensor.measure()
         temp = moving_average(buf_temp, dht_sensor.temperature())
@@ -463,48 +457,40 @@ def read_sensors(now):
     except OSError:
         pass
 
-    # 3, 4, 5. Baca Cahaya (LDR), Asap PM2.5 (Potensiometer), dan Gas (MQ-2)
-    raw_light = moving_average(buf_light, 4095 - ldr_adc.read())
-    raw_smoke = moving_average(buf_smoke, smoke_adc.read())
-    raw_gas   = moving_average(buf_gas, gas_adc.read())
+    # 3 & 4. Cahaya (LDR) dan gas/smoke (MQ-2), keduanya ADC relatif
+    ldr_value = moving_average(buf_ldr, ldr_adc.read())
+    mq2_value = moving_average(buf_mq2, gas_adc.read())
 
-    light_val = int(raw_light)
-    pm25_val  = round((raw_smoke / 4095.0) * 300.0, 1)
-
-    # Hitung kenaikan gas di atas titik nol awal (gas_zero_adc)
-    # Jika slider gas digeser naik melebihi posisi awal, CO2 naik dari 400 hingga 3000 ppm
-    if raw_gas <= gas_zero_adc:
-        co2_val = 400
+    if previous_sample_ms is None:
+        dt = READ_MS / 1000.0
     else:
-        span = max(1, 4095 - gas_zero_adc)
-        co2_val = int(400 + ((raw_gas - gas_zero_adc) / span) * 2600)
+        dt = time.ticks_diff(now, previous_sample_ms) / 1000.0
 
-    # Hitung AQI Gabungan dari 5 Parameter (PM2.5, CO2, Temp, Hum, Light)
-    aqi_val    = calculate_multisensor_aqi(pm25_val, co2_val, temp, hum, light_val)
-    smoke_stat = evaluate_smoke_status(pm25_val, co2_val, light_val)
-    air_stat   = update_air_status(air_stat, aqi_val)
+    # 5 fitur WRS
+    ST = calc_ST(temp)
+    SH = calc_SH(hum)
+    SV = calc_SV(ldr_value)
+    SG = calc_SG(mq2_value)
+    SD = calc_SD(mq2_value, previous_mq2, dt)
+    WRS = calc_WRS()
 
-    # Deteksi lonjakan AQI mendadak (Early Warning)
-    delta_aqi = 0 if prev_aqi_val is None else (aqi_val - prev_aqi_val)
-    prev_aqi_val = aqi_val
-
-    if delta_aqi >= WARN_DELTA_AQI:
-        early_warning = True
-        warn_until = time.ticks_add(now, WARN_HOLD_MS)
-    elif early_warning and time.ticks_diff(now, warn_until) >= 0:
-        early_warning = False
-
+    current_status = classify(WRS, current_status, SG, SD)
     have_data = True
+
+    previous_mq2 = mq2_value
+    previous_sample_ms = now
 
 # TAMPILAN OLED
 def update_oled_screen():
     oled.fill(0)
-    oled.text(f"T:{temp:.1f}C H:{hum:.0f}%", 0, 0)
-    oled.text(f"PM25:{pm25_val:.0f} CO2:{co2_val}", 0, 11)
-    oled.text(f"Lux:{light_val} Env:{env_factor}x", 0, 22)
-    oled.text(f"AQI:{aqi_val} ({air_stat})", 0, 33)
-    oled.text(f"Asap:{smoke_stat} V:{servo_angle}", 0, 44)
-    oled.text(f"M:{system_mode} MQTT:{'OK' if mqtt_ok else 'X'}", 0, 55)
+    oled.text("AIRAMI v3", 0, 0)
+    oled.text(f"T:{temp:.1f}C RH:{hum:.0f}%", 0, 8)
+    oled.text(f"LDR:{ldr_value:.0f} MQ2:{mq2_value:.0f}", 0, 16)
+    oled.text(f"SG:{SG:.0f} SD:{SD:.0f}", 0, 24)
+    oled.text(f"ST:{ST:.0f} SH:{SH:.0f}", 0, 32)
+    oled.text(f"SV:{SV:.0f}", 0, 40)
+    oled.text(f"WRS:{WRS:.1f} {current_status}", 0, 48)
+    oled.text(f"M:{system_mode} MQTT:{'OK' if mqtt_ok else 'X'}", 0, 56)
     oled.show()
 
 # PUBLISH TELEMETRI
@@ -515,17 +501,19 @@ def publish_telemetry():
     json_payload = (
         f'{{"temperature":{temp:.1f},'
         f'"humidity":{hum:.0f},'
-        f'"light":{light_val},'
-        f'"pm25":{pm25_val},'
-        f'"co2_ppm":{co2_val},'
-        f'"env_multiplier":{env_factor},'
-        f'"aqi":{aqi_val},'
-        f'"smoke_status":"{smoke_stat}",'
-        f'"air_status":"{air_stat}",'
+        f'"light":{ldr_value:.0f},'
+        f'"mq2":{mq2_value:.0f},'
+        f'"sg":{SG:.1f},'
+        f'"sd":{SD:.1f},'
+        f'"st":{ST:.1f},'
+        f'"sh":{SH:.1f},'
+        f'"sv":{SV:.1f},'
+        f'"wrs":{WRS:.1f},'
+        f'"status":"{current_status}",'
         f'"led":"{led_state}",'
         f'"vent":"{vent_state}",'
         f'"servo_angle":{servo_angle},'
-        f'"warning":{str(early_warning).lower()},'
+        f'"fan":{str(fan_state).lower()},'
         f'"mode":"{system_mode}"}}'
     )
     try:
@@ -537,24 +525,23 @@ def publish_telemetry():
 
 # LOOP UTAMA
 def run():
-    global mqtt_client, mqtt_ok
+    global mqtt_client, mqtt_ok, current_status
 
-    # Saat baru menyala, ventilasi terbuka (180 deg) dan LED Hijau menyala
+    # Saat baru menyala: ventilasi terbuka, LED hijau, fan mati.
     set_servo_angle(180)
     set_leds(0, 0, 1)
-    
+    set_fan(False)
+
     wlan = setup_wifi()
-    calibrate_gas_zero()
+    calibrate_baseline()
 
     mqtt_client = try_connect()
     mqtt_ok = mqtt_client is not None
 
     t0 = time.ticks_ms()
-    last_read = time.ticks_add(t0, -READ_MS) 
+    last_read = time.ticks_add(t0, -READ_MS)
     last_pub = time.ticks_add(t0, -PUB_MS)
-    last_blink = t0
     last_retry = t0
-    blink_state = 0
 
     while True:
         now = time.ticks_ms()
@@ -579,18 +566,19 @@ def run():
 
         check_manual_timeout(now)
 
-        if system_mode == "AUTO" and early_warning and air_stat != "BURUK" and have_data:
-            if time.ticks_diff(now, last_blink) >= BLINK_MS:
-                last_blink = now
-                blink_state = 0 if blink_state else 1
-                led_y.value(blink_state)
-
         if time.ticks_diff(now, last_read) >= READ_MS:
             last_read = now
-            read_sensors(now)
-            if system_mode == "AUTO":
+            try:
+                read_sensors(now)
+                if system_mode == "AUTO":
+                    apply_auto()
+                update_oled_screen()
+            except Exception as err:
+                print("SENSOR/SYSTEM ERROR:", err)
+                # Fail-safe prototipe: alarm, tutup ventilasi, fan nyala.
+                current_status = "BAHAYA"
                 apply_auto()
-            update_oled_screen()
+                update_oled_screen()
 
         if time.ticks_diff(now, last_pub) >= PUB_MS:
             last_pub = now
