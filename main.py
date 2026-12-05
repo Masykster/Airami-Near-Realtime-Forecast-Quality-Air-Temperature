@@ -38,7 +38,8 @@ READ_MS           = 1000
 PUB_MS            = 5000     
 RETRY_MS          = 5000     
 BLINK_MS          = 250     
-FILTER_SIZE       = 3        
+FILTER_SIZE       = 3
+GAS_WARMUP_S      = 120      # Pemanasan heater MQ-2 sebelum kalibrasi titik nol
 
 AQI_TH_SEDANG     = 51       # AQI 51-100: Moderate
 AQI_TH_BURUK      = 101      # AQI >= 101: Unhealthy
@@ -56,7 +57,7 @@ led_state     = "GREEN"
 vent_state    = "OPEN_CLEAN(180)"
 servo_angle   = -1     
 
-gas_zero_adc  = 0            # Menyimpan titik nol sensor gas Wokwi saat boot
+gas_zero_adc  = 0            # Titik nol ADC MQ-2 (udara bersih) hasil kalibrasi saat boot
 prev_aqi_val  = None 
 early_warning = False
 warn_until    = 0
@@ -167,25 +168,31 @@ def map_value(x, in_min, in_max, out_min, out_max):
     val = int((x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min)
     return max(min(val, out_max), out_min)
 
-# KALIBRASI TITIK NOL SENSOR GAS WOKWI SAAT BOOT
+# PEMANASAN & KALIBRASI TITIK NOL MQ-2 SAAT BOOT
 def calibrate_gas_zero():
     """
-    Di Wokwi, wokwi-gas-sensor memiliki nilai ADC default ~2150 saat start.
-    Kita jadikan bacaan awal tersebut sebagai titik 400 ppm (udara bersih)
-    agar sistem tidak langsung error 'BURUK' saat pertama kali di-run.
+    Heater MQ-2 butuh waktu pemanasan sebelum bacaannya stabil. Setelah
+    GAS_WARMUP_S detik, rata-rata bacaan ADC dijadikan titik 400 ppm.
+    Perangkat harus dinyalakan di udara bersih agar titik nol benar.
     """
     global gas_zero_adc
+    print(f"[BOOT] Pemanasan MQ-2 selama {GAS_WARMUP_S} s...")
+    for remaining in range(GAS_WARMUP_S, 0, -1):
+        oled.fill(0)
+        oled.text("Pemanasan MQ-2", 0, 15)
+        oled.text(f"Sisa {remaining} s", 0, 30)
+        oled.show()
+        time.sleep(1)
+
     oled.fill(0)
-    oled.text("Inisialisasi...", 0, 15)
-    oled.text("Kalibrasi Sensor", 0, 30)
+    oled.text("Kalibrasi Sensor", 0, 15)
     oled.show()
-    
     total = 0
-    for _ in range(4):
+    for _ in range(10):
         total += gas_adc.read()
         time.sleep(0.2)
-    gas_zero_adc = int(total / 4)
-    print(f"[BOOT] Titik nol ADC Gas Wokwi dikalibrasi pada: {gas_zero_adc}")
+    gas_zero_adc = int(total / 10)
+    print(f"[BOOT] Titik nol ADC MQ-2 dikalibrasi pada: {gas_zero_adc}")
 
 # PERHITUNGAN KLASIFIKASI 5 PARAMETER (PM2.5, CO2, SUHU, HUMIDITY, CAHAYA)
 def calculate_aqi_pm25(pm25):
