@@ -112,7 +112,7 @@ class OledSSD1306(framebuf.FrameBuffer):
         self.i2c.writeto(self.addr, b"\x40" + self.buffer)
 
 # INISIALISASI SENSOR & AKTUATOR
-dht_sensor = dht.DHT22(Pin(PIN_DHT))
+dht_sensor = dht.DHT11(Pin(PIN_DHT))
 led_r = Pin(PIN_LED_R, Pin.OUT, value=0)
 led_y = Pin(PIN_LED_Y, Pin.OUT, value=0)
 led_g = Pin(PIN_LED_G, Pin.OUT, value=0)
@@ -455,7 +455,7 @@ def read_sensors(now):
     global temp, hum, light_val, pm25_val, co2_val, aqi_val, smoke_stat, air_stat
     global prev_aqi_val, early_warning, warn_until, have_data
 
-    # 1 & 2. Baca Suhu dan Kelembapan (DHT22)
+    # 1 & 2. Baca Suhu dan Kelembapan (DHT11)
     try:
         dht_sensor.measure()
         temp = moving_average(buf_temp, dht_sensor.temperature())

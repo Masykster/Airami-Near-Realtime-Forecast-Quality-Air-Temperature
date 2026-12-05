@@ -15,7 +15,7 @@ Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau
 
 ## Fitur Utama
 
-- **Pemantauan Multi-Sensor (5 Parameter):** Membaca suhu/kelembapan (DHT22), visibilitas cahaya (LDR), partikulat asap $\text{PM}_{2.5}$ (potensiometer geser sebagai pengganti sensor debu), dan gas pembakaran (MQ-2, dikonversi menjadi estimasi $\text{CO}_2$).
+- **Pemantauan Multi-Sensor (5 Parameter):** Membaca suhu/kelembapan (DHT11), visibilitas cahaya (LDR), partikulat asap $\text{PM}_{2.5}$ (potensiometer geser sebagai pengganti sensor debu), dan gas pembakaran (MQ-2, dikonversi menjadi estimasi $\text{CO}_2$).
 - **Filter Moving Average:** Penghalusan sinyal 3 sampel untuk meredam derau (*noise*) sensor.
 - **Kalkulasi EPA AQI & Faktor Lingkungan:** Konversi konsentrasi polutan ke indeks AQI standar US EPA yang dikalikan dengan faktor pengali termal dan kekeringan udara (*environmental multiplier*).
 - **Logika Ventilasi Proporsional Terbalik (*Reverse Proportional Control*):** Servo ventilasi terbuka penuh ($180^\circ$) saat udara bersih, menyempit secara proporsional ($150^\circ \rightarrow 30^\circ$) saat udara *SEDANG*, bersiaga ($30^\circ$) saat *Early Warning*, dan tertutup rapat ($0^\circ$) saat udara *BURUK* (asap pekat Karhutla).
@@ -28,7 +28,7 @@ Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau
 
 | Komponen | Pin Modul | Pin ESP32 | GPIO | Catatan |
 |---|---|---|---|---|
-| DHT22 (suhu & kelembapan) | VCC / GND / SDA | 3V3 / GND / D15 | 15 | Data 1-wire |
+| DHT11 (suhu & kelembapan) | VCC / GND / DATA | 3V3 / GND / D15 | 15 | Data 1-wire |
 | OLED SSD1306 128x64 | VCC / GND / SCL / SDA | 3V3 / GND / D22 / D21 | 22, 21 | I2C alamat `0x3C` |
 | Slide Potentiometer (simulasi asap $\text{PM}_{2.5}$) | VCC / GND / SIG | 3V3 / GND / D33 | 33 | ADC1, input-only |
 | LDR (photoresistor / cahaya) | VCC / GND / AO | 3V3 / GND / D34 | 34 | ADC1, input-only |
@@ -49,7 +49,7 @@ Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau
 
 ```mermaid
 flowchart LR
-    S["DHT22, LDR, Potensiometer PM2.5, Sensor Gas MQ-2"] --> F["Moving average filter (3 sampel)"]
+    S["DHT11, LDR, Potensiometer PM2.5, Sensor Gas MQ-2"] --> F["Moving average filter (3 sampel)"]
     F --> O["OLED SSD1306"]
     F --> K["Multi-Sensor EPA AQI + Histeresis"]
     CAL["Pemanasan & kalibrasi titik nol MQ-2 saat boot"] --> K
