@@ -8,4 +8,4 @@ build/
 *.hex
 
 # Kredensial firmware MicroPython (salin dari config.example.py)
-config.py
+/config.py
