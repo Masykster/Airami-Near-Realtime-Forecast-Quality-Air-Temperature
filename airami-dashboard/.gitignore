@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Credentials
+.streamlit/secrets.toml
+*.crt
+
+# Local telemetry database (the exported dataset.csv and trained model are kept)
+data/*.db
+data/*.db-*
+
+# Synthetic development data (regenerate with: uv run python -m airami.synthetic)
+data/synthetic_dataset.csv
