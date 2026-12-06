@@ -8,11 +8,13 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from airami.config import DB_PATH, MODEL_DIR, Settings, parse_settings
+from airami.forecast import Forecaster
 from airami.link import Link
 from airami.model import Predictor
 from airami.store import Store
 
 STATUS_COLORS = {"AMAN": "#0aac23", "BERESIKO": "#fbb315", "BAHAYA": "#dc3c3d"}
+STATUS_BADGES = {"AMAN": "green", "BERESIKO": "orange", "BAHAYA": "red"}
 STATUS_ICONS = {"AMAN": ":material/check_circle:", "BERESIKO": ":material/warning:", "BAHAYA": ":material/dangerous:"}
 SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]
 
@@ -29,6 +31,11 @@ def settings() -> Settings:
 @st.cache_resource
 def link() -> Link:
     return Link(Store(DB_PATH), Predictor(MODEL_DIR), settings().mqtt)
+
+
+@st.cache_resource
+def forecaster() -> Forecaster:
+    return Forecaster(MODEL_DIR)
 
 
 def line_chart(df: pd.DataFrame, columns: dict[str, str], title: str, unit: str = "", height: int = 260) -> go.Figure:

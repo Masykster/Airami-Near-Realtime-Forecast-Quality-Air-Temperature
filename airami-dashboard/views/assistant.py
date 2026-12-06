@@ -5,7 +5,7 @@ import streamlit as st
 
 from airami.assistant import ask, build_context
 from airami.model import load_metrics
-from airami.ui import link, settings
+from airami.ui import forecaster, link, settings
 
 runtime = link()
 llm = settings().llm
@@ -22,7 +22,7 @@ if llm is None:
 
 latest = runtime.store.latest()
 history = runtime.store.history(time.time() - 1800, source=latest["source"] if latest else None)
-context = build_context(latest, history, load_metrics())
+context = build_context(latest, history, load_metrics(), forecaster().predict(history))
 
 with st.expander("Context sent to the model"):
     st.code(context, language=None)

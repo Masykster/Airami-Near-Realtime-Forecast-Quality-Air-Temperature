@@ -55,10 +55,14 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return df.reset_index(drop=True), report
 
 
+def is_synthetic(raw: pd.DataFrame) -> bool:
+    """Only rows exported from the real device count as real; anything else marks a model synthetic."""
+    return "source" in raw and bool((raw["source"] != "device").any())
+
+
 def train(dataset_path: Path = DATASET_PATH, model_dir: Path = MODEL_DIR) -> dict:
     raw = pd.read_csv(dataset_path)
-    # Only rows exported from the real device count as real; anything else marks the model synthetic.
-    synthetic = "source" in raw and bool((raw["source"] != "device").any())
+    synthetic = is_synthetic(raw)
     df, cleaning = clean(raw)
 
     counts = df["label"].value_counts()
@@ -129,16 +133,16 @@ class Prediction:
     probabilities: dict[str, float]
 
 
-class Predictor:
-    """Loads the trained model and reloads it whenever training writes a new file."""
+class ModelFile:
+    """A joblib model on disk, reloaded whenever training writes a new file."""
 
-    def __init__(self, model_dir: Path = MODEL_DIR):
-        self.path = model_dir / MODEL_FILE
+    def __init__(self, path: Path):
+        self.path = path
         self._mtime: float | None = None
         self._model = None
         self._lock = threading.Lock()
 
-    def _current(self):
+    def load(self):
         with self._lock:
             if not self.path.exists():
                 self._model, self._mtime = None, None
@@ -147,8 +151,13 @@ class Predictor:
                 self._model = joblib.load(self.path)
             return self._model
 
+
+class Predictor:
+    def __init__(self, model_dir: Path = MODEL_DIR):
+        self.file = ModelFile(model_dir / MODEL_FILE)
+
     def predict(self, features: dict) -> Prediction | None:
-        model = self._current()
+        model = self.file.load()
         if model is None or any(features.get(name) is None for name in FEATURES):
             return None
         probabilities = model.predict_proba(pd.DataFrame([features], columns=list(FEATURES)))[0]

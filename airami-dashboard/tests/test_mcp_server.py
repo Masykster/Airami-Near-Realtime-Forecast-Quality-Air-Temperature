@@ -37,6 +37,7 @@ async def test_every_tool_is_read_only(store, tmp_path):
     assert {tool.name for tool in tools} == {
         "get_latest_reading",
         "get_history_summary",
+        "get_forecast",
         "get_model_metrics",
         "get_dataset_progress",
     }
@@ -48,6 +49,8 @@ async def test_tools_say_when_nothing_is_available(store, tmp_path):
         latest = tool_data(await client.call_tool("get_latest_reading", {}))
         metrics = tool_data(await client.call_tool("get_model_metrics", {}))
         history = tool_data(await client.call_tool("get_history_summary", {"minutes": 5}))
+        forecast = tool_data(await client.call_tool("get_forecast", {}))
+    assert forecast["available"] is False
     assert latest == {"available": False, "message": "No telemetry has been received yet."}
     assert metrics["available"] is False
     assert history["readings"] == 0 and history["fields"] == {}
@@ -83,4 +86,4 @@ async def test_server_starts_over_stdio():
     params = StdioServerParameters(command=sys.executable, args=["-m", "airami.mcp_server"], cwd=str(ROOT))
     async with Client(params) as client:
         tools = (await client.list_tools()).tools
-    assert len(tools) == 4
+    assert len(tools) == 5

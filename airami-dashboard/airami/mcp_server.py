@@ -18,6 +18,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from airami.config import DB_PATH, LABELS, MIN_DATASET_ROWS, MODEL_DIR, OFFLINE_AFTER_S, TIMEZONE
+from airami.forecast import HORIZON_S, Forecaster
 from airami.model import load_metrics
 from airami.store import Store, summarize_history
 
@@ -62,6 +63,7 @@ def describe_reading(row: dict, now: float) -> dict:
 
 def build_server(store: Store, model_dir: Path = MODEL_DIR) -> MCPServer:
     server = MCPServer("airami", instructions=INSTRUCTIONS)
+    forecaster = Forecaster(model_dir)
 
     @server.tool(annotations=READ_ONLY)
     def get_latest_reading(source: Source | None = None) -> dict:
@@ -79,6 +81,28 @@ def build_server(store: Store, model_dir: Path = MODEL_DIR) -> MCPServer:
         minutes = max(1, min(10080, minutes))
         summary = summarize_history(store.history(time.time() - minutes * 60, source=source))
         return {"minutes": minutes, "source": source, **summary}
+
+    @server.tool(annotations=READ_ONLY)
+    def get_forecast(source: Source = "device") -> dict:
+        """Forecast for 5 minutes ahead: class with confidence, plus temperature and gas score (sg).
+        Needs a trained forecast model and 2 minutes of continuous readings. It cannot anticipate
+        sudden human actions such as lighting incense or opening a window."""
+        forecast = forecaster.predict(store.history(time.time() - 600, source=source))
+        if forecast is None:
+            return {
+                "available": False,
+                "message": "No forecast: no trained forecast model or under 2 minutes of continuous readings.",
+            }
+        return {
+            "available": True,
+            "horizon_seconds": HORIZON_S,
+            "for_time": datetime.fromtimestamp(forecast.at_ts, ZoneInfo(TIMEZONE)).isoformat(timespec="seconds"),
+            "label": forecast.label,
+            "confidence": round(forecast.confidence, 3),
+            "probabilities": {k: round(v, 3) for k, v in forecast.probabilities.items()},
+            "temperature": round(forecast.values["temperature"], 1),
+            "sg": round(forecast.values["sg"], 1),
+        }
 
     @server.tool(annotations=READ_ONLY)
     def get_model_metrics() -> dict:

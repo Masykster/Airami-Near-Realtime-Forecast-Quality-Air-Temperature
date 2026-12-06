@@ -10,6 +10,7 @@ def isolated_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, "MODEL_DIR", tmp_path / "models")
     ui.link.clear()
     ui.settings.clear()
+    ui.forecaster.clear()
     yield
     ui.link.clear()
 

@@ -32,6 +32,29 @@ The model classifies each reading as **AMAN**, **BERESIKO** or **BAHAYA** from f
 (gas rise rate) and `sv` (darkening). The relative scores keep the model valid after the
 firmware re-calibrates its baselines on every boot.
 
+## 5-minute forecast
+
+A second pair of Random Forests predicts the class and the temperature and gas score (SG) five
+minutes ahead. Inputs are the current reading plus how each feature changed over the last one and
+two minutes. The Live page shows it as an early-warning card with a dashed forecast on the
+temperature chart.
+
+- **Sessions.** A gap of more than 30 s between readings starts a new recording session. Train
+  on continuous sessions of at least 7 minutes (2 minutes of history plus the 5-minute horizon).
+- **Unforeseeable moments are excluded.** No model can know when someone will light incense
+  or open a window. Windows where a new staged condition starts within the next 5 minutes are
+  left out of training and evaluation. Otherwise the model learns the recording schedule and
+  raises false alarms in steady clean air.
+- **Honest evaluation.** Grouped cross-validation tests each fold on whole sessions the model
+  never saw. The class is compared with the same classifier using current readings only (no
+  trend). The values are compared with persistence (they stay as they are).
+
+```bash
+uv run python -m airami.forecast data/dataset.csv
+```
+
+The Model page's **Train models** button trains the classifier and the forecast together.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.14.
@@ -110,6 +133,7 @@ dashboard (or its simulation mode) running for fresh readings.
 |---|---|
 | `get_latest_reading(source?)` | Latest sensors, scores, prediction with confidence, actuator state, and whether the device is online |
 | `get_history_summary(minutes, source)` | Min/mean/max per sensor and prediction counts over a time window |
+| `get_forecast(source)` | Class, confidence, temperature and gas score 5 minutes ahead |
 | `get_model_metrics()` | Accuracy, precision, recall, F1, cross-validation, confusion matrix, feature importance |
 | `get_dataset_progress()` | Labelled rows per class against the guideline's 150-row minimum |
 
@@ -152,6 +176,7 @@ airami/simulator.py Virtual device using the firmware's score formulas and the p
 airami/synthetic.py Synthetic development sessions (never valid as the guideline dataset)
 airami/store.py     SQLite telemetry history and dataset export
 airami/model.py     Cleaning, training, evaluation, and the live predictor
+airami/forecast.py  5-minute class and value forecast, session-grouped evaluation
 airami/assistant.py LLM context building and the chat request
 airami/mcp_server.py Read-only MCP tools over the stored telemetry, model and dataset
 airami/ui.py        Shared Streamlit singletons and chart helpers

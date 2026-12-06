@@ -1,11 +1,12 @@
 import json
 import time
 
+import pandas as pd
 import streamlit as st
 
-from airami.config import COMMANDS, OFFLINE_AFTER_S
+from airami.config import COMMANDS, LABELS, OFFLINE_AFTER_S, TIMEZONE
 from airami.model import load_metrics
-from airami.ui import STATUS_ICONS, controls_unlocked, line_chart, link, prediction_chart
+from airami.ui import STATUS_BADGES, STATUS_ICONS, controls_unlocked, forecaster, line_chart, link, prediction_chart
 
 runtime = link()
 
@@ -37,7 +38,7 @@ def live_panel():
         label = latest["prediction"]
         if label:
             st.markdown(
-                f"#### {STATUS_ICONS[label]} :{_badge_color(label)}[{label}]  \n"
+                f"#### {STATUS_ICONS[label]} :{STATUS_BADGES[label]}[{label}]  \n"
                 f"Model confidence **{latest['confidence']:.0%}**"
             )
             for name, probability in json.loads(latest["probabilities"]).items():
@@ -61,16 +62,41 @@ def live_panel():
             st.caption(f"Firmware WRS {latest['wrs']:.1f} ({latest['device_status'] or 'n/a'})")
 
     recent = runtime.store.history(time.time() - 600, source=latest["source"])
+    forecast = forecaster().predict(recent)
+    with st.container(border=True):
+        st.markdown("#### Forecast: next 5 minutes")
+        if forecast is None:
+            st.caption("Needs a trained forecast model (Model page) and 2 minutes of continuous readings.")
+        else:
+            label_col, temperature_col, gas_col = st.columns(3)
+            label_col.markdown(
+                f"{STATUS_ICONS[forecast.label]} :{STATUS_BADGES[forecast.label]}[**{forecast.label}**]  \n"
+                f"Confidence **{forecast.confidence:.0%}**"
+            )
+            temperature, sg = forecast.values["temperature"], forecast.values["sg"]
+            temperature_col.metric(
+                "Temperature", f"{temperature:.1f} °C", f"{temperature - latest['temperature']:+.1f} °C", delta_color="inverse"
+            )
+            gas_col.metric("Gas score (SG)", f"{sg:.0f}", f"{sg - latest['sg']:+.0f}", delta_color="inverse")
+            if latest["prediction"] and LABELS.index(forecast.label) > LABELS.index(latest["prediction"]):
+                st.warning(f"Conditions are forecast to worsen to {forecast.label} within 5 minutes.", icon=":material/trending_up:")
+
     left, right = st.columns(2)
-    left.plotly_chart(line_chart(recent, {"temperature": "Temperature"}, "Temperature (last 10 min)", "°C"), key="t")
+    temperature_chart = line_chart(recent, {"temperature": "Temperature"}, "Temperature (last 10 min, dashed: forecast)", "°C")
+    if forecast and not recent.empty:
+        temperature_chart.add_scatter(
+            x=[recent["time"].iloc[-1], pd.Timestamp(forecast.at_ts, unit="s", tz="UTC").tz_convert(TIMEZONE)],
+            y=[recent["temperature"].iloc[-1], forecast.values["temperature"]],
+            name="Forecast",
+            mode="lines+markers",
+            line={"width": 2, "dash": "dash", "color": "#257de0"},
+            marker={"size": 8},
+            showlegend=False,
+        )
+    left.plotly_chart(temperature_chart, key="t")
     right.plotly_chart(line_chart(recent, {"humidity": "Humidity"}, "Humidity (last 10 min)", "%"), key="h")
     left.plotly_chart(line_chart(recent, {"mq2": "MQ-2"}, "Gas sensor (last 10 min)", "ADC"), key="g")
     right.plotly_chart(prediction_chart(recent), key="p")
-
-
-def _badge_color(label: str) -> str:
-    return {"AMAN": "green", "BERESIKO": "orange", "BAHAYA": "red"}[label]
-
 
 live_panel()
 

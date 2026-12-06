@@ -8,6 +8,7 @@ import pandas as pd
 import requests
 
 from airami.config import LlmSettings
+from airami.forecast import Forecast
 from airami.store import SUMMARY_FIELDS, summarize_history
 
 SYSTEM_PROMPT = """You are the assistant for Airami, an ESP32 indoor air-quality monitor built for
@@ -24,7 +25,13 @@ Rules:
 - Reply in the user's language, briefly."""
 
 
-def build_context(latest: dict | None, history: pd.DataFrame, metrics: dict | None, now: float | None = None) -> str:
+def build_context(
+    latest: dict | None,
+    history: pd.DataFrame,
+    metrics: dict | None,
+    forecast: Forecast | None = None,
+    now: float | None = None,
+) -> str:
     now = time.time() if now is None else now
     lines = []
     if latest is None:
@@ -47,6 +54,15 @@ def build_context(latest: dict | None, history: pd.DataFrame, metrics: dict | No
             f"led={latest.get('led') or 'unknown'}, vent={latest.get('vent') or 'unknown'}, "
             f"fan={'unknown' if latest.get('fan') is None else ('on' if latest['fan'] else 'off')}, "
             f"mode={latest.get('mode') or 'unknown'}"
+        )
+
+    if forecast is None:
+        lines.append("5-minute forecast: not available (no forecast model or under 2 minutes of continuous readings).")
+    else:
+        lines.append(
+            f"5-minute forecast: {forecast.label} (confidence {forecast.confidence:.0%}), "
+            f"temperature {forecast.values['temperature']:.1f} °C, gas score sg {forecast.values['sg']:.0f}. "
+            "It cannot anticipate sudden human actions such as lighting incense or opening a window."
         )
 
     summary = summarize_history(history)
