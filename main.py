@@ -9,6 +9,15 @@
 # SV is a relative light-reduction proxy, NOT measured visibility.
 # Weights, breakpoints and thresholds are AIRAMI prototype design parameters,
 # requiring calibration and experimental validation before real-world claims.
+#
+# REAL HARDWARE NOTES:
+# - MQ-2 AOUT must go through a 10k (top) / 20k (bottom to GND) divider
+#   before GPIO35. This scales ADC counts by about 2/3 versus a direct read,
+#   so re-measure MQ2_REFERENCE_SPAN_DEFAULT on the real build.
+# - Servo and fan are powered from the 5V adaptor, never from the ESP32 pin.
+#   The fan is switched by an NPN transistor on GPIO23 (1k base resistor,
+#   flyback diode across the fan).
+# - Set MQ2_WARMUP_S = 180 on real hardware.
 
 import time
 from machine import Pin, ADC, PWM, SoftI2C
@@ -22,7 +31,7 @@ PIN_MQ2 = 35       # ADC1 input
 PIN_LED_RED = 2
 PIN_LED_YELLOW = 4
 PIN_LED_GREEN = 5
-PIN_FAN_DUMMY = 23
+PIN_FAN_DUMMY = 23  # Wokwi: blue LED. Real hardware: transistor base via 1k.
 PIN_SERVO = 18
 PIN_BUZZER = 19
 PIN_OLED_SCL = 22
@@ -32,9 +41,16 @@ PIN_OLED_SDA = 21
 SAMPLE_INTERVAL_MS = 2500
 FILTER_WINDOW = 5
 
+# MQ-2 heater warm-up before baseline calibration (seconds).
+# 0 for Wokwi simulation, about 180 for the real sensor.
+MQ2_WARMUP_S = 0
+
 # Baseline calibration: keep the simulated environment clean/stable at boot.
 CALIBRATION_SAMPLES = 12
 CALIBRATION_DELAY_MS = 200
+
+# DHT read tolerance: alarm only after this many consecutive failed reads.
+MAX_DHT_FAILS = 3
 
 # Feature reference points; calibrate these from repeatable experiments.
 TEMP_MIN_C = 28.0
@@ -51,6 +67,14 @@ MQ2_RATE_REFERENCE_ADC_PER_SEC = 120.0
 # LDR: reference drop is a measured darkened/smoke-test condition.
 # If no separate dark reference is captured, default drop = 60% of baseline.
 LDR_DROP_REFERENCE_RATIO = 0.60
+# True: ADC value falls when light is reduced (Wokwi behaviour).
+# Set False if the real LDR module reads higher in the dark.
+LDR_DARK_LOWERS_ADC = True
+
+# Servo pulse range as duty (0..1023 at 50 Hz). Narrower than 0.5-2.5 ms to
+# avoid straining the S3003 at its mechanical end stops. Widen only if needed.
+SERVO_MIN_DUTY = 31    # about 0.6 ms
+SERVO_MAX_DUTY = 123   # about 2.4 ms
 
 # AIRAMI WRS v1.0 weights (sum = 1.00)
 W_SG = 0.55
@@ -85,9 +109,9 @@ fan_dummy = Pin(PIN_FAN_DUMMY, Pin.OUT, value=0)
 # Wokwi uses DHT22. For physical DHT11, replace dht.DHT22 with dht.DHT11.
 dht_sensor = dht.DHT22(Pin(PIN_DHT))
 
-servo_pwm = PWM(Pin(PIN_SERVO), freq=50)
-buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1200)
-buzzer_pwm.duty(0)
+# duty=0 at creation so the servo and buzzer start silent and still.
+servo_pwm = PWM(Pin(PIN_SERVO), freq=50, duty=0)
+buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1200, duty=0)
 
 i2c = SoftI2C(scl=Pin(PIN_OLED_SCL), sda=Pin(PIN_OLED_SDA), freq=400000)
 
@@ -120,7 +144,13 @@ class SSD1306(framebuf.FrameBuffer):
             self._cmd(cmd)
         self.bus.writeto(self.address, b"\x40" + self.buffer)
 
-oled = SSD1306(128, 64, i2c)
+# The OLED is optional: if it is missing or the I2C bus fails, the monitor
+# keeps running and only the display is lost.
+try:
+    oled = SSD1306(128, 64, i2c)
+except OSError as e:
+    print("OLED init error:", e)
+    oled = None
 
 # ---------------- STATE ----------------
 buffers = {"temp": [], "rh": [], "ldr": [], "mq2": []}
@@ -132,9 +162,11 @@ previous_mq2 = None
 previous_sample_ms = None
 current_status = "AMAN"
 servo_angle_current = None
+dht_fail_count = 0
 
-temp_c = 0.0
-rh = 0.0
+# Neutral defaults: a failed first DHT read must not look like a dry fire day.
+temp_c = TEMP_MIN_C
+rh = RH_WET
 ldr_value = 0.0
 mq2_value = 0.0
 ST = SH = SV = SG = SD = WRS = 0.0
@@ -155,8 +187,8 @@ def set_servo(angle):
     if angle == servo_angle_current:
         return
     servo_angle_current = angle
-    # Approximate 0.5ms..2.5ms pulse width for 50Hz PWM (duty 0..1023).
-    servo_pwm.duty(int(26 + (angle / 180.0) * 102))
+    span = SERVO_MAX_DUTY - SERVO_MIN_DUTY
+    servo_pwm.duty(int(SERVO_MIN_DUTY + (angle / 180.0) * span))
 
 def set_buzzer(enabled):
     if enabled:
@@ -182,23 +214,36 @@ def apply_outputs(status):
         set_buzzer(False)
     else:
         set_servo(0)         # window closed
-        fan_dummy.value(1)   # dummy fan LED on
+        fan_dummy.value(1)   # fan on (dummy LED in Wokwi)
         set_buzzer(True)
 
 def oled_message(lines):
-    oled.fill(0)
-    for i, line in enumerate(lines[:8]):
-        oled.text(str(line)[:21], 0, i * 8)
-    oled.show()
+    # 8x8 font on a 128 px wide screen: 16 characters per line, 8 lines.
+    if oled is None:
+        return
+    try:
+        oled.fill(0)
+        for i, line in enumerate(lines[:8]):
+            oled.text(str(line)[:16], 0, i * 8)
+        oled.show()
+    except OSError as e:
+        print("OLED error:", e)
+
+def warmup_mq2():
+    if MQ2_WARMUP_S <= 0:
+        return
+    for remaining in range(MQ2_WARMUP_S, 0, -1):
+        if remaining % 5 == 0:
+            oled_message(["AIRAMI v1.0", "Pemanasan MQ-2", "Sisa: {} s".format(remaining)])
+        time.sleep(1)
 
 def calibrate():
     global baseline_mq2, baseline_ldr, mq2_reference_adc, ldr_reference_drop
-    oled_message(["AIRAMI v1.0", "Kalibrasi baseline", "Pastikan kondisi", "udara awal bersih"])
+    oled_message(["AIRAMI v1.0", "Kalibrasi...", "Udara harus", "bersih"])
     total_mq = 0
     total_ldr = 0
     for _ in range(CALIBRATION_SAMPLES):
         total_mq += mq2_adc.read()
-        # Confirmed Wokwi behavior: LDR ADC decreases as light is reduced.
         total_ldr += ldr_adc.read()
         time.sleep_ms(CALIBRATION_DELAY_MS)
 
@@ -216,6 +261,23 @@ def calibrate():
     print("LDR reference drop:", ldr_reference_drop)
     print("NOTE: relative indices only; not ppm or visibility in meters.")
 
+def read_dht():
+    # Returns (temp, rh), or None for a tolerated failed read.
+    # Raises OSError after MAX_DHT_FAILS consecutive failures.
+    global dht_fail_count
+    try:
+        dht_sensor.measure()
+        t = dht_sensor.temperature()
+        h = dht_sensor.humidity()
+        dht_fail_count = 0
+        return t, h
+    except OSError as e:
+        dht_fail_count += 1
+        print("DHT read failed ({}/{}): {}".format(dht_fail_count, MAX_DHT_FAILS, e))
+        if dht_fail_count >= MAX_DHT_FAILS:
+            raise
+        return None
+
 # ---------------- FIVE FEATURE EQUATIONS ----------------
 def calc_ST(temp):
     # ST = clamp((T - 28) / (45 - 28) * 100)
@@ -226,9 +288,12 @@ def calc_SH(humidity):
     return clamp((RH_WET - humidity) * 100.0 / (RH_WET - RH_DRY))
 
 def calc_SV(ldr_now):
-    # SV = clamp((L0 - L) / LDR_REFERENCE_DROP * 100)
-    # Here LDR ADC decreases as light is reduced.
-    return clamp((baseline_ldr - ldr_now) * 100.0 / ldr_reference_drop)
+    # SV = clamp(light_drop / LDR_REFERENCE_DROP * 100)
+    if LDR_DARK_LOWERS_ADC:
+        drop = baseline_ldr - ldr_now
+    else:
+        drop = ldr_now - baseline_ldr
+    return clamp(drop * 100.0 / ldr_reference_drop)
 
 def calc_SG(mq2_now):
     # SG = clamp((ADC_now - ADC0) / (ADC_ref - ADC0) * 100)
@@ -273,9 +338,10 @@ def read_process():
     global ST, SH, SV, SG, SD, WRS, current_status
     global previous_mq2, previous_sample_ms
 
-    dht_sensor.measure()
-    temp_c = avg(buffers["temp"], dht_sensor.temperature())
-    rh = avg(buffers["rh"], dht_sensor.humidity())
+    reading = read_dht()
+    if reading is not None:
+        temp_c = avg(buffers["temp"], reading[0])
+        rh = avg(buffers["rh"], reading[1])
 
     ldr_value = avg(buffers["ldr"], ldr_adc.read())
     mq2_value = avg(buffers["mq2"], mq2_adc.read())
@@ -298,8 +364,8 @@ def read_process():
 
     oled_message([
         "AIRAMI v1.0",
-        "T:{:.1f}C RH:{:.0f}%".format(temp_c, rh),
-        "LDR:{:.0f} MQ2:{:.0f}".format(ldr_value, mq2_value),
+        "T:{:.1f}C H:{:.0f}%".format(temp_c, rh),
+        "L:{:.0f} M:{:.0f}".format(ldr_value, mq2_value),
         "SG:{:.0f} SD:{:.0f}".format(SG, SD),
         "ST:{:.0f} SH:{:.0f}".format(ST, SH),
         "SV:{:.0f}".format(SV),
@@ -322,10 +388,11 @@ def main():
     global current_status
     apply_outputs("AMAN")
     try:
+        warmup_mq2()
         calibrate()
     except Exception as e:
         print("Calibration error:", e)
-        oled_message(["AIRAMI", "CALIBRATION ERROR", "Check sensor wiring"])
+        oled_message(["AIRAMI", "KALIBRASI GAGAL", "Cek kabel sensor"])
         current_status = "BAHAYA"
         apply_outputs(current_status)
         return
@@ -338,10 +405,10 @@ def main():
             read_process()
         except Exception as e:
             print("SENSOR/SYSTEM ERROR:", e)
-            # Fail-safe prototype behavior: alarm, close window, fan dummy on.
+            # Fail-safe prototype behavior: alarm, close window, fan on.
             current_status = "BAHAYA"
             apply_outputs(current_status)
-            oled_message(["AIRAMI ERROR", "Check sensor/wiring", "STATUS: BAHAYA"])
+            oled_message(["AIRAMI ERROR", "Cek sensor/kabel", "STATUS:BAHAYA"])
         time.sleep_ms(SAMPLE_INTERVAL_MS)
 
 main()
