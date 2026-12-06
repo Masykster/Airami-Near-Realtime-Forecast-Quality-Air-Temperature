@@ -61,6 +61,12 @@ PIN_BUZZER  = 19   # Buzzer pasif (PWM)
 PIN_SCL     = 22
 PIN_SDA     = 21
 
+# Batas pulsa servo hasil kalibrasi (tools/hwtest servo-cal): di bawah 1000 us
+# dan di atas 2000 us lengan berhenti bergerak (mentok). Jangan keluar dari
+# rentang ini agar servo tidak berdengung/menarik arus berlebih di ujung.
+SERVO_MIN_US = 1000
+SERVO_MAX_US = 2000
+
 # PARAMETER SISTEM (AIRAMI v3 - WRS)
 READ_MS           = 2500     # Interval sampling
 PUB_MS            = 5000     # Interval publish MQTT
@@ -222,7 +228,8 @@ def set_servo_angle(angle):
     if angle == servo_angle:
         return
     servo_angle = angle
-    servo_pwm.duty(int(26 + (angle / 180.0) * 102))
+    us = int(SERVO_MIN_US + (angle / 180.0) * (SERVO_MAX_US - SERVO_MIN_US))
+    servo_pwm.duty_ns(us * 1000)
 
 def set_buzzer(active, freq=1500):
     if active:
