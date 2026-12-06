@@ -1,0 +1,53 @@
+{
+  "trained_at": "2026-12-06T03:35:30+00:00",
+  "dataset": "realtime_dataset.csv",
+  "synthetic": true,
+  "horizon_s": 300,
+  "samples": 1420,
+  "sessions": 12,
+  "cv_folds": 5,
+  "labels": [
+    "AMAN",
+    "BERESIKO",
+    "BAHAYA"
+  ],
+  "model": {
+    "accuracy": 0.9802816901408451,
+    "precision_macro": 0.977141117951502,
+    "recall_macro": 0.9781339984594203,
+    "f1_macro": 0.9776355539378546
+  },
+  "baseline": {
+    "accuracy": 0.9274647887323944,
+    "precision_macro": 0.9314459829630123,
+    "recall_macro": 0.9102371405415358,
+    "f1_macro": 0.9189617452959316
+  },
+  "confusion_matrix": [
+    [
+      719,
+      11,
+      1
+    ],
+    [
+      10,
+      303,
+      3
+    ],
+    [
+      0,
+      3,
+      370
+    ]
+  ],
+  "mae": {
+    "temperature": {
+      "model": 0.6963138744478625,
+      "persistence": 1.133450704225352
+    },
+    "sg": {
+      "model": 4.049989000392789,
+      "persistence": 11.210845070422536
+    }
+  }
+}
