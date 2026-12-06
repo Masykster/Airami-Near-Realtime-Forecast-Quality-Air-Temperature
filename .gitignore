@@ -9,3 +9,7 @@ build/
 
 # Kredensial firmware MicroPython (salin dari config.example.py)
 /config.py
+
+
+# python cache
+__pycache__/
