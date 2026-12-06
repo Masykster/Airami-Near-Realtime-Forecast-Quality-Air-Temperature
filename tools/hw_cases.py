@@ -8,6 +8,8 @@ from machine import ADC, PWM, Pin, SoftI2C
 PIN_DHT, PIN_LED_R, PIN_LED_Y, PIN_LED_G = 15, 2, 4, 5
 PIN_LDR, PIN_GAS, PIN_FAN, PIN_SERVO, PIN_BUZZER = 34, 35, 23, 18, 19
 PIN_SCL, PIN_SDA = 22, 21
+# Calibrated with tools/hwtest servo-cal: travel stops below 1000 us and above 2000 us.
+SERVO_MIN_US, SERVO_MAX_US = 1000, 2000
 OLED_ADDR = 0x3C
 # Same init as main.py, but contrast 0x60: full contrast with many lit pixels browns out a weak 3V3 feed.
 OLED_INIT = (0xAE, 0x20, 0x00, 0x40, 0xA1, 0xA8, 63, 0xC8, 0xD3, 0x00, 0xDA, 0x12, 0xD5, 0x80,
@@ -85,6 +87,10 @@ def adc_avg(a, n=16):
 def servo_pwm():
     # Set the frequency first: on MicroPython 1.29 duty_ns is checked against the default 5 kHz period.
     return PWM(Pin(PIN_SERVO), freq=50)
+
+
+def angle_to_us(angle):
+    return int(SERVO_MIN_US + (angle / 180.0) * (SERVO_MAX_US - SERVO_MIN_US))
 
 
 # ---------------------------------------------------------------- cases
@@ -219,20 +225,28 @@ def case_fan():
 
 
 def case_servo():
-    """The firmware's three vent positions, same pulses as main.py's set_servo_angle()."""
+    """Firmware vent positions with matching status LED: 180 green (AMAN), 90 yellow (BERESIKO), 0 red (BAHAYA)."""
     s = servo_pwm()
-    for angle, pos, label in ((180, "OPEN", "AMAN"), (90, "HALF", "BERESIKO"), (0, "CLOSED", "BAHAYA"), (180, "OPEN", "AMAN")):
-        duty = int(26 + (angle / 180.0) * 102)
-        s.duty(duty)
-        print("%-6s %3d deg duty=%d (~%d us)" % (pos, angle, duty, duty * 20000 // 1024))
-        countdown("SERVO " + pos, 8, "%d deg %s" % (angle, label))
-    print("servo: done (did it reach all four?)")
+    leds = {"GREEN": Pin(PIN_LED_G, Pin.OUT, value=0),
+            "YELLOW": Pin(PIN_LED_Y, Pin.OUT, value=0),
+            "RED": Pin(PIN_LED_R, Pin.OUT, value=0)}
+    for angle, pos, label, color in ((180, "OPEN", "AMAN", "GREEN"), (90, "HALF", "BERESIKO", "YELLOW"),
+                                     (0, "CLOSED", "BAHAYA", "RED"), (180, "OPEN", "AMAN", "GREEN")):
+        for led in leds.values():
+            led.value(0)
+        leds[color].value(1)
+        us = angle_to_us(angle)
+        s.duty_ns(us * 1000)
+        print("%-6s %3d deg %4d us %s LED %s" % (pos, angle, us, color, label))
+        countdown("SERVO " + pos, 8, "%d deg %s" % (angle, color))
+    print("servo: done (green=180 yellow=90 red=0)")
 
 
 def case_servo_range():
-    """Stays inside the rated 1120-1920 us. Moves here but not in 'servo' = over-range is the problem."""
+    """Firmware's calibrated 1000-2000 us span. Moves here but not in 'servo' = still over-range."""
     s = servo_pwm()
-    for us, label in ((1520, "CENTER"), (1920, "RATED END A"), (1120, "RATED END B"), (1920, "RATED END A"), (1520, "CENTER")):
+    for us, label in ((1500, "CENTER"), (SERVO_MAX_US, "CAL HIGH"), (SERVO_MIN_US, "CAL LOW"),
+                      (SERVO_MAX_US, "CAL HIGH"), (1500, "CENTER")):
         s.duty_ns(us * 1000)
         print("%-12s %4d us" % (label, us))
         countdown("SERVO " + label, 6, "%d us" % us)
