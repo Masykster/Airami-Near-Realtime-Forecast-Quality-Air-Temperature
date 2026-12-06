@@ -6,18 +6,19 @@ import logging
 import math
 import ssl
 import time
+from collections.abc import Callable
 
 import paho.mqtt.client as mqtt
 
-from airami.config import ACTUATION, COMMANDS, MqttSettings
-from airami.model import Predictor
+from airami.config import ACTUATION, COMMANDS, LABELS, MqttSettings
+from airami.model import Prediction, Predictor
 from airami.simulator import Simulator
 from airami.store import Store
 
 log = logging.getLogger(__name__)
 
 NUMBER_FIELDS = ("temperature", "humidity", "light", "mq2", "sg", "sd", "st", "sh", "sv", "wrs", "servo_angle")
-TEXT_FIELDS = {"status": "device_status", "led": "led", "vent": "vent", "mode": "mode"}
+TEXT_FIELDS = {"status": "device_status", "led": "led", "vent": "vent", "mode": "mode", "engine": "engine", "model": "device_model"}
 
 
 def parse_telemetry(payload) -> dict | None:
@@ -35,7 +36,22 @@ def parse_telemetry(payload) -> dict | None:
             row[column] = value
     if isinstance(payload.get("fan"), bool):
         row["fan"] = int(payload["fan"])
+    edge = _edge_prediction(payload)
+    if edge:
+        row["edge_prediction"] = edge
     return row or None
+
+
+def _edge_prediction(payload: dict) -> Prediction | None:
+    """The classification the ESP32 made itself, if the message carries a well-formed one."""
+    label, confidence, probabilities = payload.get("prediction"), payload.get("confidence"), payload.get("probabilities")
+    if label not in LABELS or not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        return None
+    if not isinstance(probabilities, dict) or set(probabilities) != set(LABELS):
+        return None
+    if not all(isinstance(p, (int, float)) and 0 <= p <= 1 for p in probabilities.values()) or not 0 <= confidence <= 1:
+        return None
+    return Prediction(label, float(confidence), {name: float(probabilities[name]) for name in LABELS})
 
 
 class Link:
@@ -44,6 +60,7 @@ class Link:
         self.predictor = predictor
         self.mqtt_settings = mqtt_settings
         self.recording_label: str | None = None
+        self.listeners: list[Callable[[dict], None]] = []
         self.mqtt_connected = False
         self.mqtt_error: str | None = None
         self.simulator = Simulator(lambda payload: self.ingest(payload, "sim"))
@@ -56,12 +73,15 @@ class Link:
         if row is None:
             return None
         row.update(ts=time.time(), source=source)
-        prediction = self.predictor.predict(row)
+        # The device's own (edge) prediction drives its actuators, so it is the one recorded.
+        edge = row.pop("edge_prediction", None) if source == "device" else None
+        prediction = edge or self.predictor.predict(row)
         if prediction:
             row.update(
                 prediction=prediction.label,
                 confidence=prediction.confidence,
                 probabilities=json.dumps(prediction.probabilities),
+                inference="edge" if edge else "dashboard",
             )
             if source == "sim":
                 # The virtual device obeys the model, as the edge firmware does in AUTO mode.
@@ -71,6 +91,11 @@ class Link:
         if source == "device" and self.recording_label:
             row["label"] = self.recording_label
         self.store.insert(row)
+        for listener in self.listeners:
+            try:
+                listener(row)
+            except Exception:
+                log.exception("Telemetry listener failed")
         return row
 
     def send_command(self, command: str) -> bool:

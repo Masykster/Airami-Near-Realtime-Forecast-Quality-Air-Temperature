@@ -45,7 +45,8 @@ def build_context(
             lines.append(f"  {name}: {'not available' if value is None else value}")
         if latest.get("prediction"):
             probabilities = json.loads(latest["probabilities"] or "{}")
-            lines.append(f"Model prediction: {latest['prediction']} (confidence {latest['confidence']:.0%})")
+            where = "on the ESP32 (edge)" if latest.get("inference") == "edge" else "by the dashboard"
+            lines.append(f"Model prediction: {latest['prediction']} (confidence {latest['confidence']:.0%}, computed {where})")
             lines.append(f"  class probabilities: {', '.join(f'{k} {v:.0%}' for k, v in probabilities.items())}")
         else:
             lines.append("Model prediction: not available (no trained model or missing features).")

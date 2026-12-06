@@ -39,7 +39,8 @@ def live_panel():
         if label:
             st.markdown(
                 f"#### {STATUS_ICONS[label]} :{STATUS_BADGES[label]}[{label}]  \n"
-                f"Model confidence **{latest['confidence']:.0%}**"
+                f"Model confidence **{latest['confidence']:.0%}** · "
+                + ("computed on the ESP32" if latest["inference"] == "edge" else "computed by the dashboard")
             )
             for name, probability in json.loads(latest["probabilities"]).items():
                 st.progress(probability, text=f"{name} {probability:.0%}")
@@ -59,7 +60,16 @@ def live_panel():
             f"Fan **{fan}**"
         )
         if latest["wrs"] is not None:
-            st.caption(f"Firmware WRS {latest['wrs']:.1f} ({latest['device_status'] or 'n/a'})")
+            st.caption(f"WRS index {latest['wrs']:.1f} · actuated status {latest['device_status'] or 'n/a'}")
+        if latest["engine"] == "wrs-fallback":
+            st.warning("No edge_model.py on the ESP32: it is using the WRS rule fallback.", icon=":material/memory:")
+        elif latest["device_model"]:
+            trained = load_metrics()
+            if trained and trained["trained_at"] != latest["device_model"]:
+                st.warning(
+                    "The ESP32 runs an older model than the dashboard's. Export it on the Model page and upload it.",
+                    icon=":material/sync_problem:",
+                )
 
     recent = runtime.store.history(time.time() - 600, source=latest["source"])
     forecast = forecaster().predict(recent)

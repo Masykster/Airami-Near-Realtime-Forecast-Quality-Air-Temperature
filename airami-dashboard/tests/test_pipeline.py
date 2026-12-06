@@ -200,3 +200,34 @@ def test_real_device_export_trains_as_real(tmp_path):
     store.dataset().to_csv(dataset, index=False)
     metrics = train(dataset, tmp_path / "models")
     assert metrics["synthetic"] is False and metrics["meets_guideline"] is True
+
+
+def test_the_devices_own_prediction_is_recorded(tmp_path, trained):
+    link = Link(Store(tmp_path / "db.sqlite"), Predictor(trained[0]), None)
+    edge = {
+        "prediction": "BERESIKO",
+        "confidence": 0.7,
+        "probabilities": {"AMAN": 0.2, "BERESIKO": 0.7, "BAHAYA": 0.1},
+        "engine": "edge-ml",
+        "model": "2026-12-06T00:00:00+00:00",
+    }
+    row = link.ingest({**CENTERS["BAHAYA"], **edge}, "device")
+    assert row["prediction"] == "BERESIKO" and row["inference"] == "edge"
+    assert row["device_model"] == "2026-12-06T00:00:00+00:00" and row["engine"] == "edge-ml"
+
+    forged = link.ingest({**CENTERS["BAHAYA"], **edge, "probabilities": {"AMAN": 5}}, "device")
+    assert forged["prediction"] == "BAHAYA" and forged["inference"] == "dashboard"
+
+    simulated = link.ingest({**CENTERS["AMAN"], **edge}, "sim")
+    assert simulated["inference"] == "dashboard"
+
+
+def test_store_adds_new_columns_to_an_existing_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE telemetry (id INTEGER PRIMARY KEY, ts REAL NOT NULL, source TEXT NOT NULL)")
+    store = Store(path)
+    store.insert({"ts": 1.0, "source": "device", "inference": "edge", "device_model": "v1"})
+    assert store.latest()["device_model"] == "v1"

@@ -29,6 +29,9 @@ COLUMNS = {
     "confidence": "REAL",
     "probabilities": "TEXT",
     "label": "TEXT",
+    "inference": "TEXT",
+    "engine": "TEXT",
+    "device_model": "TEXT",
 }
 
 SUMMARY_FIELDS = ("temperature", "humidity", "mq2", "light", "sg", "sd", "sv")
@@ -65,6 +68,10 @@ class Store:
         with closing(self._connect()) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(f"CREATE TABLE IF NOT EXISTS telemetry (id INTEGER PRIMARY KEY, {columns})")
+            existing = {row["name"] for row in conn.execute("PRAGMA table_info(telemetry)")}
+            for name, kind in COLUMNS.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE telemetry ADD COLUMN {name} {kind}")
             conn.execute("CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry (ts)")
 
     def _connect(self) -> sqlite3.Connection:

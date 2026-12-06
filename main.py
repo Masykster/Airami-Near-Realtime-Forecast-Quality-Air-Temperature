@@ -1,3 +1,5 @@
+import gc
+import json
 import time
 import network
 import ubinascii
@@ -9,6 +11,20 @@ import framebuf
 from umqtt.simple import MQTTClient
 
 import config as _cfg
+
+# MODEL AI (EDGE): Random Forest hasil training di dasbor airami-dashboard,
+# diekspor ke edge_model.py. Tanpa berkas itu firmware memakai aturan WRS
+# sebagai cadangan agar perangkat tetap aman, dan melaporkannya di telemetri.
+gc.collect()
+try:
+    import edge_model
+    INFERENCE_ENGINE = "edge-ml"
+    MODEL_VERSION = edge_model.MODEL_VERSION
+except ImportError:
+    edge_model = None
+    INFERENCE_ENGINE = "wrs-fallback"
+    MODEL_VERSION = None
+gc.collect()
 
 # KONFIGURASI JARINGAN & BROKER MQTT
 # Kredensial dibaca dari config.py di flash ESP32 (salin dari config.example.py).
@@ -94,6 +110,13 @@ previous_mq2 = None
 previous_sample_ms = None
 
 current_status = "AMAN"
+
+# Hasil model AI terakhir (prediksi mentah sebelum debounce)
+predicted_label = None
+confidence = 0.0
+probabilities = None
+pending_status = None
+pending_count = 0
 
 # Data sensor (5 fitur WRS)
 temp       = 0.0
@@ -276,8 +299,38 @@ def calc_WRS():
     return (W_SG * SG + W_SD * SD + W_ST * ST +
             W_SH * SH + W_SV * SV)
 
-# KLASIFIKASI WRS
-def classify(score, old_status, sg, sd):
+# KLASIFIKASI MODEL AI (EDGE)
+STATUS_RANK = {"AMAN": 0, "BERESIKO": 1, "BAHAYA": 2}
+CONFIRM_READINGS = 2  # Penurunan status butuh 2 prediksi berturut-turut
+
+def predict_status():
+    """Status dari model AI. Tanpa edge_model.py, cadangan memakai aturan WRS."""
+    global predicted_label, confidence, probabilities
+    if edge_model is None:
+        predicted_label, confidence, probabilities = None, 0.0, None
+        return classify_wrs(WRS, current_status, SG, SD)
+    predicted_label, confidence, probabilities = edge_model.predict((temp, hum, SG, SD, SV))
+    return predicted_label
+
+def debounce(predicted):
+    # Kenaikan status langsung diterapkan demi keselamatan. Penurunan status
+    # menunggu konfirmasi agar servo, fan, dan buzzer tidak berkedip saat
+    # prediksi berada di perbatasan dua kelas.
+    global pending_status, pending_count
+    if STATUS_RANK[predicted] >= STATUS_RANK[current_status]:
+        pending_status, pending_count = None, 0
+        return predicted
+    if predicted == pending_status:
+        pending_count += 1
+    else:
+        pending_status, pending_count = predicted, 1
+    if pending_count >= CONFIRM_READINGS:
+        pending_status, pending_count = None, 0
+        return predicted
+    return current_status
+
+# KLASIFIKASI WRS (CADANGAN TANPA MODEL AI)
+def classify_wrs(score, old_status, sg, sd):
     # Respons MQ-2 tinggi / kenaikan cepat punya prioritas.
     if sg >= OVERRIDE_THRESHOLD or sd >= OVERRIDE_THRESHOLD:
         return "BAHAYA"
@@ -474,7 +527,7 @@ def read_sensors(now):
     SD = calc_SD(mq2_value, previous_mq2, dt)
     WRS = calc_WRS()
 
-    current_status = classify(WRS, current_status, SG, SD)
+    current_status = debounce(predict_status())
     have_data = True
 
     previous_mq2 = mq2_value
@@ -488,8 +541,11 @@ def update_oled_screen():
     oled.text(f"LDR:{ldr_value:.0f} MQ2:{mq2_value:.0f}", 0, 16)
     oled.text(f"SG:{SG:.0f} SD:{SD:.0f}", 0, 24)
     oled.text(f"ST:{ST:.0f} SH:{SH:.0f}", 0, 32)
-    oled.text(f"SV:{SV:.0f}", 0, 40)
-    oled.text(f"WRS:{WRS:.1f} {current_status}", 0, 48)
+    oled.text(f"SV:{SV:.0f} WRS:{WRS:.0f}", 0, 40)
+    if edge_model is None:
+        oled.text(f"WRS! {current_status}", 0, 48)
+    else:
+        oled.text(f"AI:{predicted_label} {confidence * 100:.0f}%", 0, 48)
     oled.text(f"M:{system_mode} MQTT:{'OK' if mqtt_ok else 'X'}", 0, 56)
     oled.show()
 
@@ -498,24 +554,33 @@ def publish_telemetry():
     global mqtt_client, mqtt_ok
     if mqtt_client is None or not have_data:
         return
-    json_payload = (
-        f'{{"temperature":{temp:.1f},'
-        f'"humidity":{hum:.0f},'
-        f'"light":{ldr_value:.0f},'
-        f'"mq2":{mq2_value:.0f},'
-        f'"sg":{SG:.1f},'
-        f'"sd":{SD:.1f},'
-        f'"st":{ST:.1f},'
-        f'"sh":{SH:.1f},'
-        f'"sv":{SV:.1f},'
-        f'"wrs":{WRS:.1f},'
-        f'"status":"{current_status}",'
-        f'"led":"{led_state}",'
-        f'"vent":"{vent_state}",'
-        f'"servo_angle":{servo_angle},'
-        f'"fan":{str(fan_state).lower()},'
-        f'"mode":"{system_mode}"}}'
-    )
+    telemetry = {
+        "temperature": round(temp, 1),
+        "humidity": round(hum),
+        "light": round(ldr_value),
+        "mq2": round(mq2_value),
+        "sg": round(SG, 1),
+        "sd": round(SD, 1),
+        "st": round(ST, 1),
+        "sh": round(SH, 1),
+        "sv": round(SV, 1),
+        "wrs": round(WRS, 1),
+        "status": current_status,
+        "engine": INFERENCE_ENGINE,
+        "led": led_state,
+        "vent": vent_state,
+        "servo_angle": servo_angle,
+        "fan": fan_state,
+        "mode": system_mode,
+    }
+    if probabilities is not None:
+        telemetry["prediction"] = predicted_label
+        telemetry["confidence"] = round(confidence, 3)
+        telemetry["probabilities"] = {
+            label: round(p, 3) for label, p in zip(edge_model.LABELS, probabilities)
+        }
+        telemetry["model"] = MODEL_VERSION
+    json_payload = json.dumps(telemetry)
     try:
         mqtt_client.publish(TOPIC_DATA, json_payload.encode())
         print(f"[PUB] {json_payload}")
@@ -531,6 +596,13 @@ def run():
     set_servo_angle(180)
     set_leds(0, 0, 1)
     set_fan(False)
+
+    if edge_model is None:
+        print("[AI] edge_model.py tidak ada: memakai aturan WRS cadangan")
+    else:
+        print(f"[AI] Model edge {MODEL_VERSION}, {edge_model.N_TREES} pohon")
+        if edge_model.SYNTHETIC:
+            print("[AI] PERINGATAN: model dilatih dengan data SINTETIS (hanya pengembangan)")
 
     wlan = setup_wifi()
     calibrate_baseline()

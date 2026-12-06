@@ -50,8 +50,11 @@ def describe_reading(row: dict, now: float) -> dict:
         "sensors": {name: row[name] for name in ("temperature", "humidity", "light", "mq2")},
         "scores": {name: row[name] for name in ("sg", "sd", "st", "sh", "sv", "wrs")},
         "prediction": prediction,
+        "inference": row["inference"],
         "device": {
-            "firmware_wrs_status": row["device_status"],
+            "actuated_status": row["device_status"],
+            "engine": row["engine"],
+            "model_version": row["device_model"],
             "mode": row["mode"],
             "led": row["led"],
             "vent": row["vent"],

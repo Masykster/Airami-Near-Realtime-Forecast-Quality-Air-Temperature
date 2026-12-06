@@ -15,15 +15,16 @@ Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau
 
 ## Fitur Utama
 
-- **Model WRS v3 (5 Fitur):** Menggabungkan respons gas (`SG`), laju kenaikan gas (`SD`), suhu (`ST`), kelembapan (`SH`), dan penurunan cahaya (`SV`) menjadi satu skor 0-100.
+- **Model AI di Edge (Random Forest):** ESP32 mengklasifikasikan setiap pembacaan sendiri dengan model scikit-learn hasil training di [`airami-dashboard`](airami-dashboard/), diekspor ke `edge_model.py`. Aktuator mengikuti prediksi model, bukan aturan if-else, dan tetap berjalan tanpa WiFi.
+- **Fitur WRS v3 (5 Fitur):** Respons gas (`SG`), laju kenaikan gas (`SD`), suhu (`ST`), kelembapan (`SH`), dan penurunan cahaya (`SV`) menjadi masukan model. Skor WRS 0-100 tetap dihitung sebagai indeks pembanding.
 - **Filter Moving Average:** Penghalusan sinyal 5 sampel untuk meredam derau sensor.
 - **Kalibrasi Baseline Saat Boot:** Pemanasan heater MQ-2 selama 120 detik, lalu pengambilan baseline MQ-2 dan LDR di udara bersih.
-- **Klasifikasi Berhisteresis:** `AMAN` (< 30), `BERESIKO` (30-60), `BAHAYA` (≥ 60), dengan *override* prioritas jika `SG ≥ 85` atau `SD ≥ 85`.
+- **Debounce Prediksi:** Kenaikan status langsung diterapkan; penurunan status menunggu 2 prediksi berturut-turut agar servo dan buzzer tidak berkedip. Tanpa `edge_model.py`, firmware kembali ke klasifikasi WRS berhisteresis (`AMAN` < 30, `BERESIKO` 30-60, `BAHAYA` ≥ 60) dan menandainya di OLED (`WRS!`) serta telemetri.
 - **Ventilasi Proporsional Terbalik:** Servo terbuka penuh (180°) saat `AMAN`, menyempit (90°) saat `BERESIKO`, dan tertutup rapat (0°) saat `BAHAYA`.
 - **Fan Mitigasi:** Fan 5V/12V via MOSFET pada GPIO23 menyala saat `BAHAYA`.
 - **Mode AUTO & MANUAL:** Logika berprioritas otomatis di sisi *edge* dengan *auto-timeout* 5 menit pada mode manual demi keamanan penghuni.
-- **Integrasi Cloud & AI (Google Colab):** Visualisasi 4 panel grafik interaktif (Plotly), *K-Means Clustering* (k=3), dan deteksi anomali *Z-Score*.
-- **Bot Telegram Dua Arah:** Notifikasi darurat otomatis dengan *cooldown* 60 detik serta perintah kendali jarak jauh (`/status`, `/led_on`, `/led_off`, `/vent_open`, `/vent_close`, `/auto`, `/help`).
+- **Dasbor Streamlit ([`airami-dashboard`](airami-dashboard/)):** Data *real-time*, prediksi model, prakiraan 5 menit, perekaman dataset berlabel, training dan evaluasi model, asisten LLM, server MCP, serta mode simulasi.
+- **Bot Telegram Dua Arah (di dasbor):** Peringatan BAHAYA, *all clear*, dan peringatan dini dari prakiraan; `/status` untuk semua orang; perintah kendali (`/auto`, `/manual`, `/vent_open`, `/vent_close`, `/led_on`, `/led_off`) hanya untuk chat yang diizinkan.
 
 ## Model WRS v3
 
@@ -75,9 +76,9 @@ WRS = 0.55*SG + 0.20*SD + 0.10*ST + 0.05*SH + 0.10*SV
 flowchart LR
     S["DHT11 (T/RH), LDR, Sensor Gas MQ-2"] --> F["Moving average filter (5 sampel)"]
     F --> O["OLED SSD1306"]
-    F --> W["Model WRS v3 (SG, SD, ST, SH, SV)"]
+    F --> W["Fitur WRS v3 (SG, SD, ST, SH, SV)"]
     CAL["Pemanasan & kalibrasi baseline MQ-2/LDR saat boot"] --> W
-    W --> K["Klasifikasi + histeresis + override"]
+    W --> K["Model AI Random Forest (edge_model.py) + debounce"]
     K --> A["Logika AUTO (Servo, Fan, LED, Buzzer)"]
     A --> L["LED Merah / Kuning / Hijau"]
     A --> Z["Buzzer Alarm"]
@@ -85,8 +86,8 @@ flowchart LR
     A --> N["Fan via MOSFET (GPIO23)"]
     F --> M["WiFi + MQTT TLS (Port 8883)"]
     M <--> B[("Broker EMQX Cloud")]
-    B -- Telemetri JSON WRS --> C["Google Colab (Plotly, K-Means, Z-Score)"]
-    B -- Notifikasi & Kendali --> TG["Bot Telegram (API)"]
+    B -- Telemetri JSON + prediksi --> C["Dasbor Streamlit (airami-dashboard)"]
+    C -- Notifikasi & Kendali --> TG["Bot Telegram (API)"]
 ```
 
 ## Menjalankan di ESP32
@@ -107,6 +108,7 @@ flowchart LR
    ```bash
    mpremote cp emqxsl-ca.crt :emqxsl-ca.crt
    mpremote cp config.py :config.py
+   mpremote cp edge_model.py :edge_model.py   # model AI dari dasbor (Model > Deploy to the ESP32)
    mpremote cp main.py :main.py
    mpremote reset
    mpremote repl
@@ -123,7 +125,10 @@ Bila port `/dev/ttyUSB0` tidak muncul, pastikan driver `cp210x` termuat (`lsmod 
 3. Untuk uji tanpa cloud, isi kredensial apa adanya; koneksi MQTT akan gagal tetapi kontrol lokal (OLED, LED, servo, buzzer, fan) tetap berjalan.
 4. Setelah boot, geser slider MQ-2 ke atas untuk menaikkan `SG`/`SD`, turunkan cahaya LDR untuk menaikkan `SV`, dan ubah suhu/kelembapan DHT22 untuk `ST`/`SH`.
 
-## Dasbor Google Colab
+## Dasbor Google Colab (lama)
+
+> [!NOTE]
+> Digantikan oleh dasbor Streamlit di [`airami-dashboard`](airami-dashboard/), termasuk bot Telegram. Jangan jalankan notebook ini bersamaan dengan dasbor: dua program yang membaca bot Telegram yang sama akan saling bentrok.
 
 Buka [`Smart_Environment_Monitor_&_Remote_LED_Control.ipynb`](Smart_Environment_Monitor_&_Remote_LED_Control.ipynb) di Google Colab, lalu isi **Colab Secrets** (ikon kunci di sidebar) dan aktifkan akses notebook untuk masing-masing:
 
@@ -155,7 +160,12 @@ Jalankan semua sel. Dasbor menunggu telemetri pertama di topik `iot/esp32-lab-01
   "vent": "OPEN_CLEAN(180)",
   "servo_angle": 180,
   "fan": false,
-  "mode": "AUTO"
+  "mode": "AUTO",
+  "engine": "edge-ml",
+  "prediction": "AMAN",
+  "confidence": 0.94,
+  "probabilities": {"AMAN": 0.94, "BERESIKO": 0.06, "BAHAYA": 0.0},
+  "model": "2026-12-06T03:20:25+00:00"
 }
 ```
 

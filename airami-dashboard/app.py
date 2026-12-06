@@ -1,7 +1,11 @@
+import logging
+
 import streamlit as st
 
 from airami.simulator import SCENARIOS
-from airami.ui import link, settings
+from airami.ui import link, settings, telegram_bot
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 st.set_page_config(page_title="Airami Dashboard", page_icon=":material/air:", layout="wide")
 
@@ -16,6 +20,7 @@ navigation = st.navigation(
 )
 
 runtime = link()
+bot = telegram_bot()
 
 with st.sidebar:
     st.title("Airami v3")
@@ -28,6 +33,15 @@ with st.sidebar:
         st.caption(f":material/cloud_done: MQTT connected to `{settings().mqtt.telemetry_topic}`")
     else:
         st.caption(f":material/cloud_off: MQTT disconnected{f' ({runtime.mqtt_error})' if runtime.mqtt_error else ''}")
+
+    if bot is None:
+        st.caption(":material/send: Telegram bot not configured")
+    elif bot.error:
+        st.caption(f":material/error: Telegram: {bot.error}")
+    elif bot.polling:
+        st.caption(f":material/send: Telegram bot online · {len(bot.settings.control_chat_ids)} control chat(s)")
+    else:
+        st.caption(":material/send: Telegram bot starting…")
 
     simulate = st.toggle("Simulation mode", value=runtime.simulator.running, help="Feed the dashboard from a virtual device.")
     if simulate and not runtime.simulator.running:

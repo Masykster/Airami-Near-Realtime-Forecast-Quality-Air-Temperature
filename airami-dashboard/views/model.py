@@ -2,9 +2,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from airami.config import DATASET_PATH, MIN_DATASET_ROWS, ROOT, TIMEZONE
+from airami.config import DATASET_PATH, MIN_DATASET_ROWS, MODEL_DIR, ROOT, TIMEZONE
 from airami.forecast import load_forecast_metrics, train_forecast
-from airami.model import load_metrics, train
+from airami.edge import EDGE_MODEL_PATH, render
+from airami.model import MODEL_FILE, ModelFile, load_metrics, train
 from airami.synthetic import SYNTHETIC_DATASET_PATH, generate
 
 st.header("Model")
@@ -126,6 +127,28 @@ def show_classifier():
     per_class["support"] = per_class["support"].astype(int)
     st.dataframe(
         per_class.style.format({"precision": "{:.1%}", "recall": "{:.1%}", "f1-score": "{:.1%}"}), width="stretch"
+    )
+
+    st.subheader("Deploy to the ESP32")
+    st.markdown(
+        "Exports this classifier as `edge_model.py` for MicroPython. The ESP32 then classifies every "
+        "reading itself and drives its LEDs, vent, fan and buzzer from the prediction, even offline."
+    )
+    if metrics["synthetic"]:
+        st.caption(":material/science: The export will carry the synthetic flag; the device prints a warning at boot.")
+    source = render(ModelFile(MODEL_DIR / MODEL_FILE).load(), metrics["trained_at"], metrics["synthetic"])
+    export_col, download_col = st.columns(2)
+    if export_col.button("Write edge_model.py next to the firmware", width="stretch"):
+        EDGE_MODEL_PATH.write_text(source)
+        st.toast(f"Wrote {EDGE_MODEL_PATH}")
+    download_col.download_button(
+        "Download edge_model.py", source.encode(), file_name="edge_model.py", mime="text/x-python", width="stretch"
+    )
+    st.code(
+        "mpy-cross edge_model.py            # optional: precompile, saves RAM on the ESP32\n"
+        "mpremote cp edge_model.mpy :edge_model.mpy   # or: mpremote cp edge_model.py :edge_model.py\n"
+        "mpremote reset",
+        language="bash",
     )
 
     st.subheader("Data cleaning")

@@ -12,6 +12,7 @@ from airami.forecast import Forecaster
 from airami.link import Link
 from airami.model import Predictor
 from airami.store import Store
+from airami.telegram_bot import TelegramBot
 
 STATUS_COLORS = {"AMAN": "#0aac23", "BERESIKO": "#fbb315", "BAHAYA": "#dc3c3d"}
 STATUS_BADGES = {"AMAN": "green", "BERESIKO": "orange", "BAHAYA": "red"}
@@ -36,6 +37,15 @@ def link() -> Link:
 @st.cache_resource
 def forecaster() -> Forecaster:
     return Forecaster(MODEL_DIR)
+
+
+@st.cache_resource
+def telegram_bot() -> TelegramBot | None:
+    if settings().telegram is None:
+        return None
+    bot = TelegramBot(settings().telegram, link(), forecaster())
+    bot.start()
+    return bot
 
 
 def line_chart(df: pd.DataFrame, columns: dict[str, str], title: str, unit: str = "", height: int = 260) -> go.Figure:

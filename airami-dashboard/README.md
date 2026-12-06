@@ -123,9 +123,54 @@ The guideline requires **real** sensor data, **at least 150 rows** and **at leas
 
 Commit `data/dataset.csv` and `models/` with the project: they are evidence for the report.
 
+## Edge deployment (model on the ESP32)
+
+The classifier runs on the ESP32 itself, so the LEDs, vent, fan and buzzer follow the model's
+prediction even without WiFi, as the guideline requires.
+
+1. Train on the Model page, then press **Write edge_model.py next to the firmware** (or run
+   `uv run python -m airami.edge`). The forest is exported as compact `array` tables plus a
+   small tree-walking function; tests check it reproduces the dashboard's probabilities.
+2. Optional, saves RAM: `mpy-cross edge_model.py` (from `pip install mpy-cross`).
+3. Upload and restart: `mpremote cp edge_model.py :edge_model.py` (or the `.mpy`), then `mpremote reset`.
+
+The firmware then:
+
+- Classifies each reading from `temperature, humidity, SG, SD, SV` and acts on the result.
+  Escalation is immediate. De-escalation waits for 2 consecutive readings so the servo and
+  buzzer don't chatter at a class boundary.
+- Publishes `prediction`, `confidence`, `probabilities`, `engine` and `model` (version). The
+  dashboard records the device's own prediction (marked "computed on the ESP32") and warns
+  when the device runs an older model than the dashboard.
+- Without `edge_model.py` it falls back to the old WRS rule, shows `WRS!` on the OLED, and
+  reports `engine: "wrs-fallback"`, which the dashboard flags.
+
+## Telegram bot
+
+Runs inside the dashboard (long polling, no public URL). Configure `[telegram]` in
+`secrets.toml`, using the token from @BotFather and the chat IDs allowed to control the
+device. Send `/help` to the bot to see a chat's ID.
+
+| Who | Can do |
+|---|---|
+| Chats in `control_chat_ids` | `/status`, `/auto`, `/manual`, `/vent_open`, `/vent_close`, `/led_on`, `/led_off`, and receive alerts |
+| Everyone else | `/status` and `/help` only |
+
+Alerts go to the control chats on transitions, not every reading: entering **BAHAYA**,
+returning to **AMAN** ("all clear"), and an **early warning** when the 5-minute forecast
+predicts BAHAYA. Each alert has a cooldown so flapping readings can't spam. Simulated
+readings are labelled `SIMULATION`.
+
+Safety: messages older than 60 s are ignored, so a backlog queued while the dashboard was off
+can never move the vent later. Every control command is logged with its chat ID. The bot
+token is never written to logs or error messages. Stop the old Colab notebook first: two
+programs polling the same bot conflict, and the sidebar shows the error.
+
 ## MCP server
 
-`airami/mcp_server.py` lets any MCP client (Claude Code, Claude Desktop, Gemini CLI, ...) query
+`airami/edge.py      Export of the classifier to MicroPython (edge_model.py)
+airami/telegram_bot.py Telegram alerts, status and authorized device control
+airami/mcp_server.py` lets any MCP client (Claude Code, Claude Desktop, Gemini CLI, ...) query
 Airami in natural language. It reads the same SQLite history as the dashboard, so keep the
 dashboard (or its simulation mode) running for fresh readings.
 
@@ -181,10 +226,3 @@ airami/assistant.py LLM context building and the chat request
 airami/mcp_server.py Read-only MCP tools over the stored telemetry, model and dataset
 airami/ui.py        Shared Streamlit singletons and chart helpers
 ```
-
-## Next step: edge inference
-
-The guideline requires the actuators to respond to the model's prediction, not to fixed
-`if/else` thresholds. The firmware still decides with the WRS threshold rule. Once a model is
-trained on real data, export it to MicroPython and replace `classify()` in the firmware so the
-ESP32 drives the LEDs, servo, fan and buzzer from the model's prediction, even offline.
