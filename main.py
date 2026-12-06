@@ -68,6 +68,9 @@ RETRY_MS          = 5000     # Interval reconnect MQTT
 FILTER_SIZE       = 5        # Moving average 5 sampel
 GAS_WARMUP_S      = 120      # Pemanasan heater MQ-2 sebelum kalibrasi titik nol
 MANUAL_TIMEOUT_MS = 300000   # Auto-timeout mode MANUAL (5 menit)
+# DHT sesekali timeout di hardware asli. Siklus baca berikutnya menjadi
+# percobaan ulang; alarm hanya jika gagal sebanyak ini berturut-turut.
+DHT_MAX_FAILS     = 3
 
 # Baseline & referensi kalibrasi (lihat README untuk catatan validasi)
 CALIBRATION_SAMPLES      = 12
@@ -126,6 +129,7 @@ mq2_value  = 0.0
 ST = SH = SV = SG = SD = WRS = 0.0
 
 have_data  = False
+dht_fail_count = 0
 mqtt_client = None
 mqtt_ok     = False
 
@@ -181,7 +185,25 @@ gas_adc.width(ADC.WIDTH_12BIT)
 servo_pwm = PWM(Pin(PIN_SERVO), freq=50)
 buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1200, duty=0)
 i2c_bus = SoftI2C(scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=400000)
-oled = OledSSD1306(128, 64, i2c_bus, addr=0x3C)
+# OLED hanya tampilan: tanpa OLED, pemantauan dan fail-safe tetap berjalan.
+try:
+    oled = OledSSD1306(128, 64, i2c_bus, addr=0x3C)
+except OSError as err:
+    oled = None
+    print(f"[OLED] tidak terdeteksi ({err}), lanjut tanpa layar")
+
+def oled_show(*rows):
+    """Tampilkan baris (teks, y). Gangguan OLED/I2C hanya dicatat, tidak
+    dilempar, agar tidak menghentikan loop atau memicu alarm."""
+    if oled is None:
+        return
+    try:
+        oled.fill(0)
+        for text, y in rows:
+            oled.text(text, 0, y)
+        oled.show()
+    except OSError as err:
+        print(f"[OLED] gagal ({err})")
 
 # FUNGSI BANTU AKTUATOR & MATEMATIKA
 def clamp(x, lo=0.0, hi=100.0):
@@ -230,16 +252,10 @@ def calibrate_baseline():
 
     print(f"[BOOT] Pemanasan MQ-2 selama {GAS_WARMUP_S} s...")
     for remaining in range(GAS_WARMUP_S, 0, -1):
-        oled.fill(0)
-        oled.text("Pemanasan MQ-2", 0, 15)
-        oled.text(f"Sisa {remaining} s", 0, 30)
-        oled.show()
+        oled_show(("Pemanasan MQ-2", 15), (f"Sisa {remaining} s", 30))
         time.sleep(1)
 
-    oled.fill(0)
-    oled.text("Kalibrasi baseline", 0, 15)
-    oled.text("Udara harus bersih", 0, 30)
-    oled.show()
+    oled_show(("Kalibrasi baseline", 15), ("Udara harus bersih", 30))
 
     total_mq = 0
     total_ldr = 0
@@ -431,9 +447,7 @@ def on_mqtt_message(topic, msg_bytes):
 
 # JARINGAN
 def setup_wifi():
-    oled.fill(0)
-    oled.text("Koneksi WiFi...", 0, 10)
-    oled.show()
+    oled_show(("Koneksi WiFi...", 10))
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     wlan.connect(WIFI_SSID, WIFI_PASS)
@@ -500,15 +514,18 @@ def close_mqtt():
 def read_sensors(now):
     global temp, hum, ldr_value, mq2_value
     global ST, SH, SV, SG, SD, WRS, current_status
-    global previous_mq2, previous_sample_ms, have_data
+    global previous_mq2, previous_sample_ms, have_data, dht_fail_count
 
-    # 1 & 2. Suhu dan kelembapan (DHT11 fisik / DHT22 Wokwi)
+    # 1 & 2. Suhu dan kelembapan (DHT11 fisik / DHT22 Wokwi).
+    # Gagal baca sesekali: pakai nilai terakhir, coba lagi di siklus berikutnya.
     try:
         dht_sensor.measure()
         temp = moving_average(buf_temp, dht_sensor.temperature())
         hum = moving_average(buf_hum, dht_sensor.humidity())
-    except OSError:
-        pass
+        dht_fail_count = 0
+    except OSError as err:
+        dht_fail_count += 1
+        print(f"[DHT] gagal baca {dht_fail_count}/{DHT_MAX_FAILS} ({err})")
 
     # 3 & 4. Cahaya (LDR) dan gas/smoke (MQ-2), keduanya ADC relatif
     ldr_value = moving_average(buf_ldr, ldr_adc.read())
@@ -533,21 +550,27 @@ def read_sensors(now):
     previous_mq2 = mq2_value
     previous_sample_ms = now
 
+    # Dilempar paling akhir agar nilai LDR/MQ-2 tetap segar di telemetri
+    # selama fail-safe aktif.
+    if dht_fail_count >= DHT_MAX_FAILS:
+        raise OSError(f"DHT gagal {dht_fail_count}x berturut-turut")
+
 # TAMPILAN OLED
 def update_oled_screen():
-    oled.fill(0)
-    oled.text("AIRAMI v3", 0, 0)
-    oled.text(f"T:{temp:.1f}C RH:{hum:.0f}%", 0, 8)
-    oled.text(f"LDR:{ldr_value:.0f} MQ2:{mq2_value:.0f}", 0, 16)
-    oled.text(f"SG:{SG:.0f} SD:{SD:.0f}", 0, 24)
-    oled.text(f"ST:{ST:.0f} SH:{SH:.0f}", 0, 32)
-    oled.text(f"SV:{SV:.0f} WRS:{WRS:.0f}", 0, 40)
     if edge_model is None:
-        oled.text(f"WRS! {current_status}", 0, 48)
+        status_line = f"WRS! {current_status}"
     else:
-        oled.text(f"AI:{predicted_label} {confidence * 100:.0f}%", 0, 48)
-    oled.text(f"M:{system_mode} MQTT:{'OK' if mqtt_ok else 'X'}", 0, 56)
-    oled.show()
+        status_line = f"AI:{predicted_label} {confidence * 100:.0f}%"
+    oled_show(
+        ("AIRAMI v3", 0),
+        (f"T:{temp:.1f}C RH:{hum:.0f}%", 8),
+        (f"LDR:{ldr_value:.0f} MQ2:{mq2_value:.0f}", 16),
+        (f"SG:{SG:.0f} SD:{SD:.0f}", 24),
+        (f"ST:{ST:.0f} SH:{SH:.0f}", 32),
+        (f"SV:{SV:.0f} WRS:{WRS:.0f}", 40),
+        (status_line, 48),
+        (f"M:{system_mode} MQTT:{'OK' if mqtt_ok else 'X'}", 56),
+    )
 
 # PUBLISH TELEMETRI
 def publish_telemetry():
@@ -644,13 +667,13 @@ def run():
                 read_sensors(now)
                 if system_mode == "AUTO":
                     apply_auto()
-                update_oled_screen()
             except Exception as err:
                 print("SENSOR/SYSTEM ERROR:", err)
                 # Fail-safe prototipe: alarm, tutup ventilasi, fan nyala.
                 current_status = "BAHAYA"
                 apply_auto()
-                update_oled_screen()
+            # Di luar try: gangguan OLED tidak boleh memicu alarm.
+            update_oled_screen()
 
         if time.ticks_diff(now, last_pub) >= PUB_MS:
             last_pub = now
