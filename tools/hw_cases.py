@@ -6,10 +6,10 @@ import framebuf
 from machine import ADC, PWM, Pin, SoftI2C
 
 PIN_DHT, PIN_LED_R, PIN_LED_Y, PIN_LED_G = 15, 2, 4, 5
-PIN_LDR, PIN_GAS, PIN_FAN, PIN_SERVO, PIN_BUZZER = 34, 35, 23, 18, 19
+PIN_LDR, PIN_GAS, PIN_FAN, PIN_SERVO, PIN_BUZZER = 34, 35, 27, 18, 19
 PIN_SCL, PIN_SDA = 22, 21
-# Calibrated with tools/hwtest servo-cal: travel stops below 1000 us and above 2000 us.
-SERVO_MIN_US, SERVO_MAX_US = 1000, 2000
+# Calibrated with tools/hwtest servo-pulse: SG90 covers 180 degrees over 500-2500 us.
+SERVO_MIN_US, SERVO_MAX_US = 600, 2400
 OLED_ADDR = 0x3C
 # Same init as main.py, but contrast 0x60: full contrast with many lit pixels browns out a weak 3V3 feed.
 OLED_INIT = (0xAE, 0x20, 0x00, 0x40, 0xA1, 0xA8, 63, 0xC8, 0xD3, 0x00, 0xDA, 0x12, 0xD5, 0x80,
@@ -214,14 +214,21 @@ def case_buzzer():
 
 
 def case_fan():
-    """Fan on for ARG seconds (default 5). Use 30 to measure the MOSFET gate with a multimeter."""
+    """Fan on for ARG seconds (default 5) with the green LED; fan off shows the red LED."""
     seconds = int(ARG or 5)
-    fan = Pin(PIN_FAN, Pin.OUT, value=1)
-    print("fan: GPIO23 HIGH for %d s (gate should read ~3.3 V)" % seconds)
-    countdown("FAN D23 ON", seconds, "gate ~3.3V")
+    fan = Pin(PIN_FAN, Pin.OUT, value=0)
+    red = Pin(PIN_LED_R, Pin.OUT, value=0)
+    yellow = Pin(PIN_LED_Y, Pin.OUT, value=0)
+    green = Pin(PIN_LED_G, Pin.OUT, value=0)
+    green.value(1)
+    fan.value(1)
+    print("fan: GPIO27 HIGH for %d s, GREEN LED on (gate should read ~3.3 V)" % seconds)
+    countdown("FAN D27 ON", seconds, "GREEN LED")
     fan.value(0)
-    show("FAN OFF")
-    print("fan: off")
+    green.value(0)
+    red.value(1)
+    print("fan: off, RED LED on")
+    countdown("FAN D27 OFF", 3, "RED LED")
 
 
 def case_servo():
@@ -243,7 +250,7 @@ def case_servo():
 
 
 def case_servo_range():
-    """Firmware's calibrated 1000-2000 us span. Moves here but not in 'servo' = still over-range."""
+    """Firmware's calibrated 500-2500 us span. Moves here but not in 'servo' = still over-range."""
     s = servo_pwm()
     for us, label in ((1500, "CENTER"), (SERVO_MAX_US, "CAL HIGH"), (SERVO_MIN_US, "CAL LOW"),
                       (SERVO_MAX_US, "CAL HIGH"), (1500, "CENTER")):

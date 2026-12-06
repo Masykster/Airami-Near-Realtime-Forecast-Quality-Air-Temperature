@@ -21,7 +21,7 @@ Firmware **ESP32 DevKit C V4 (MicroPython)** untuk perangkat fisik yang memantau
 - **Kalibrasi Baseline Saat Boot:** Pemanasan heater MQ-2 selama 120 detik, lalu pengambilan baseline MQ-2 dan LDR di udara bersih.
 - **Debounce Prediksi:** Kenaikan status langsung diterapkan; penurunan status menunggu 2 prediksi berturut-turut agar servo dan buzzer tidak berkedip. Tanpa `edge_model.py`, firmware kembali ke klasifikasi WRS berhisteresis (`AMAN` < 30, `BERESIKO` 30-60, `BAHAYA` ≥ 60) dan menandainya di OLED (`WRS!`) serta telemetri.
 - **Ventilasi Proporsional Terbalik:** Servo terbuka penuh (180°) saat `AMAN`, menyempit (90°) saat `BERESIKO`, dan tertutup rapat (0°) saat `BAHAYA`.
-- **Fan Mitigasi:** Fan 5V/12V via MOSFET pada GPIO23 menyala saat `BAHAYA`.
+- **Fan Mitigasi:** Fan 5V/12V via MOSFET pada GPIO27 menyala saat `BAHAYA`.
 - **Mode AUTO & MANUAL:** Logika berprioritas otomatis di sisi *edge* dengan *auto-timeout* 5 menit pada mode manual demi keamanan penghuni.
 - **Dasbor Streamlit ([`airami-dashboard`](airami-dashboard/)):** Data *real-time*, prediksi model, prakiraan 5 menit, perekaman dataset berlabel, training dan evaluasi model, asisten LLM, server MCP, serta mode simulasi.
 - **Bot Telegram Dua Arah (di dasbor):** Peringatan BAHAYA, *all clear*, dan peringatan dini dari prakiraan; `/status` untuk semua orang; perintah kendali (`/auto`, `/manual`, `/vent_open`, `/vent_close`, `/led_on`, `/led_off`) hanya untuk chat yang diizinkan.
@@ -60,13 +60,13 @@ WRS = 0.55*SG + 0.20*SD + 0.10*ST + 0.05*SH + 0.10*SV
 | LED hijau + resistor 220 Ω | A → GPIO, C → resistor → GND | D5 | 5 | Status AMAN |
 | Servo (ventilasi proporsional) | V+ / GND / PWM | 5V eksternal / GND bersama / D18 | 18 | PWM 50 Hz: 0° tertutup, 180° terbuka |
 | Buzzer pasif | 1 (GND) / 2 (sinyal) | GND / D19 | 19 | Digerakkan PWM 1500 Hz |
-| **Fan 5V/12V via MOSFET** | Gate / Source / Drain | D23 / GND / Fan− | 23 | Gunakan MOSFET logic-level, catu terpisah, dioda flyback, GND bersama |
+| **Fan 5V/12V via MOSFET** | Gate / Source / Drain | D27 / GND / Fan− | 27 | Gunakan MOSFET logic-level, catu terpisah, dioda flyback, GND bersama |
 
 > [!WARNING]
 > Pin GPIO ESP32 hanya tahan 3,3V. Keluaran AOUT MQ-2 dapat mencapai 5V, jadi hubungkan lewat pembagi tegangan (AOUT → 10k → D35 → 20k → GND). Servo dan fan jangan diberi daya dari pin 5V ESP32: gunakan catu terpisah, satukan GND, pasang kapasitor 470 µF di jalur daya servo, dan dioda flyback pada fan agar board tidak *reset*.
 
 > [!TIP]
-> Pin analog memakai kanal `ADC1` (`GPIO 34`, `35`) agar tetap terbaca saat WiFi aktif. `diagram.json` memakai LED biru sebagai pengganti fan karena Wokwi tidak menyediakan model fan; pada perangkat fisik GPIO23 menggerakkan gerbang MOSFET.
+> Pin analog memakai kanal `ADC1` (`GPIO 34`, `35`) agar tetap terbaca saat WiFi aktif. `diagram.json` memakai LED biru sebagai pengganti fan karena Wokwi tidak menyediakan model fan; pada perangkat fisik GPIO27 menggerakkan gerbang MOSFET.
 >
 > Polaritas LDR berbeda antar modul. `LDR_DARK_HIGH = True` dipakai untuk modul fisik yang ADC-nya naik saat gelap; set `False` untuk Wokwi yang ADC-nya turun saat cahaya berkurang. Cek dengan menutup sensor: jika `SV` tetap 0 saat gelap, balik nilainya.
 
@@ -83,7 +83,7 @@ flowchart LR
     A --> L["LED Merah / Kuning / Hijau"]
     A --> Z["Buzzer Alarm"]
     A --> V["Servo Ventilasi (0° - 180°)"]
-    A --> N["Fan via MOSFET (GPIO23)"]
+    A --> N["Fan via MOSFET (GPIO27)"]
     F --> M["WiFi + MQTT TLS (Port 8883)"]
     M <--> B[("Broker EMQX Cloud")]
     B -- Telemetri JSON + prediksi --> C["Dasbor Streamlit (airami-dashboard)"]

@@ -55,17 +55,17 @@ PIN_LED_Y   = 4    # Kuning (BERESIKO / Waspada)
 PIN_LED_G   = 5    # Hijau  (AMAN / Udara Bersih)
 PIN_LDR     = 34   # Sensor cahaya (ADC1, input-only)
 PIN_GAS     = 35   # Sensor gas MQ-2 (ADC1, input-only)
-PIN_FAN     = 23   # Fan via MOSFET (bukan dummy LED)
+PIN_FAN     = 27   # Fan via MOSFET (bukan dummy LED)
 PIN_SERVO   = 18   # Ventilasi proporsional
 PIN_BUZZER  = 19   # Buzzer pasif (PWM)
 PIN_SCL     = 22
 PIN_SDA     = 21
 
-# Batas pulsa servo hasil kalibrasi (tools/hwtest servo-cal): di bawah 1000 us
-# dan di atas 2000 us lengan berhenti bergerak (mentok). Jangan keluar dari
-# rentang ini agar servo tidak berdengung/menarik arus berlebih di ujung.
-SERVO_MIN_US = 1000
-SERVO_MAX_US = 2000
+# Batas pulsa servo hasil kalibrasi (tools/hwtest servo-pulse): SG90 bergerak
+# penuh 180 derajat pada 500-2500 us. Jangan keluar dari rentang ini agar servo
+# tidak berdengung/menarik arus berlebih di ujung.
+SERVO_MIN_US = 600
+SERVO_MAX_US = 2400
 
 # PARAMETER SISTEM (AIRAMI v3 - WRS)
 READ_MS           = 2500     # Interval sampling

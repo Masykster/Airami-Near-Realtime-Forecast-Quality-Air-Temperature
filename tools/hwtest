@@ -11,7 +11,7 @@ PORT="${PORT:-/dev/ttyUSB0}"
 if [[ $# -lt 1 ]]; then
     echo "usage: tools/hwtest <case> [arg]"
     echo "cases: $CASES"
-    echo "  fan [seconds]                 hold GPIO23 high (default 5; use 30 to measure the gate)"
+    echo "  fan [seconds]                 hold GPIO27 high, green LED on (default 5; red LED when off)"
     echo "  servo-pulse \"<us> [seconds]\"  hold one pulse width, 500..2500 us"
     exit 1
 fi
