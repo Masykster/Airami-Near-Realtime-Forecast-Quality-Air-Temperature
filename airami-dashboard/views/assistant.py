@@ -33,6 +33,9 @@ for message in conversation:
 
 if not conversation:
     st.caption("Example: *Why is the room classified as BERESIKO, and what should I do?*")
+elif st.button("Clear chat"):
+    conversation.clear()
+    st.rerun()
 
 if question := st.chat_input("Ask about the air quality"):
     conversation.append({"role": "user", "content": question})
