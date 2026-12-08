@@ -3,6 +3,7 @@ import time
 import streamlit as st
 
 from airami.config import DATASET_PATH, LABELS, MIN_DATASET_ROWS, OFFLINE_AFTER_S, ROOT
+from airami.forecast import SESSION_GAP_S
 from airami.ui import link
 
 runtime = link()
@@ -22,6 +23,14 @@ with st.container(border=True):
     )
     if runtime.recording_label:
         st.error(f"Recording every ESP32 reading as **{runtime.recording_label}**.", icon=":material/fiber_manual_record:")
+        switch = st.segmented_control("Switch condition", LABELS, default=runtime.recording_label)
+        st.caption(
+            "Switch here when you change the staged condition, without stopping, so the session stays "
+            f"continuous for the forecast. A pause over {SESSION_GAP_S} s starts a new session."
+        )
+        if switch and switch != runtime.recording_label:
+            runtime.recording_label = switch
+            st.rerun()
         if st.button("Stop recording", type="primary"):
             runtime.recording_label = None
             st.rerun()
