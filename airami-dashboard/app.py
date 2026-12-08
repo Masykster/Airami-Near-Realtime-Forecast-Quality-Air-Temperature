@@ -8,6 +8,7 @@ from airami.ui import link, settings, telegram_bot
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 st.set_page_config(page_title="Airami Dashboard", page_icon=":material/air:", layout="wide")
+st.logo(":material/air:", size="large")
 
 navigation = st.navigation(
     [
