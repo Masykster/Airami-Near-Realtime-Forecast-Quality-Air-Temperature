@@ -190,7 +190,9 @@ gas_adc.width(ADC.WIDTH_12BIT)
 
 servo_pwm = PWM(Pin(PIN_SERVO), freq=50)
 buzzer_pwm = PWM(Pin(PIN_BUZZER), freq=1200, duty=0)
-i2c_bus = SoftI2C(scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=400000)
+# timeout 2 ms per clock stretch: with the default 50 ms, an OLED holding SCL low
+# stalls boot for minutes (every bit waits the full timeout) before raising OSError.
+i2c_bus = SoftI2C(scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=400000, timeout=2000)
 # OLED hanya tampilan: tanpa OLED, pemantauan dan fail-safe tetap berjalan.
 try:
     oled = OledSSD1306(128, 64, i2c_bus, addr=0x3C)

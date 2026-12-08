@@ -83,7 +83,7 @@ def drop_unforeseeable(df: pd.DataFrame) -> pd.DataFrame:
 def train_forecast(dataset_path: Path = DATASET_PATH, model_dir: Path = MODEL_DIR) -> dict:
     raw = pd.read_csv(dataset_path)
     synthetic = is_synthetic(raw)
-    df, _ = clean(raw)
+    df, _ = clean(raw, dedupe=False)
     df["ts"] = pd.to_datetime(df["timestamp"], utc=True).astype("int64") / 1e9
     df = df.sort_values("ts")
     df["session"] = split_sessions(df["ts"])

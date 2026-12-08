@@ -31,7 +31,9 @@ VALID_RANGES = {
 }
 
 
-def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+def clean(df: pd.DataFrame, dedupe: bool = True) -> tuple[pd.DataFrame, dict]:
+    """Validate rows. `dedupe=False` keeps repeated readings, which are valid time-series
+    samples: dropping them would tear continuous recording sessions apart."""
     report = {"rows_in": len(df)}
     df = df.dropna(subset=[*FEATURES, "label"])
     report["dropped_missing"] = report["rows_in"] - len(df)
@@ -48,7 +50,8 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     report["dropped_out_of_range"] = before - len(df)
 
     before = len(df)
-    df = df.drop_duplicates(subset=[*FEATURES, "label"])
+    if dedupe:
+        df = df.drop_duplicates(subset=[*FEATURES, "label"])
     report["dropped_duplicates"] = before - len(df)
 
     report["rows_out"] = len(df)
@@ -56,8 +59,12 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 def is_synthetic(raw: pd.DataFrame) -> bool:
-    """Only rows exported from the real device count as real; anything else marks a model synthetic."""
-    return "source" in raw and bool((raw["source"] != "device").any())
+    """Only rows exported from the real device count as real; anything else marks a model synthetic.
+    A scenario column marks simulator rows even if their source was relabelled."""
+    synthetic = raw["source"] != "device" if "source" in raw else pd.Series(False, index=raw.index)
+    if "scenario" in raw:
+        synthetic |= raw["scenario"].notna() & (raw["scenario"].astype(str).str.strip() != "")
+    return bool(synthetic.any())
 
 
 def train(dataset_path: Path = DATASET_PATH, model_dir: Path = MODEL_DIR) -> dict:

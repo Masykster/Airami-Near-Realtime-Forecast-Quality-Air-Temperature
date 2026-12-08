@@ -7,7 +7,7 @@ import pytest
 from airami.assistant import build_context
 from airami.config import LABELS, parse_settings
 from airami.link import Link, parse_telemetry
-from airami.model import Predictor, clean, load_metrics, train
+from airami.model import Predictor, clean, is_synthetic, load_metrics, train
 from airami.simulator import device_scores
 from airami.store import Store
 
@@ -177,6 +177,14 @@ def test_synthetic_sessions_follow_the_protocol_and_are_tagged():
     assert all(SCENARIOS[s].label == label for s, label in zip(data["scenario"], data["label"]))
     gaps = data.groupby("session_id")["timestamp"].diff().dropna().dt.total_seconds()
     assert set(gaps) == {5.0}
+
+
+def test_relabelled_synthetic_rows_stay_flagged():
+    from airami.synthetic import generate
+
+    data = generate(sessions=1, seed=1)
+    data["source"] = "device"
+    assert is_synthetic(data) is True
 
 
 def test_a_model_trained_on_synthetic_data_is_flagged(tmp_path):

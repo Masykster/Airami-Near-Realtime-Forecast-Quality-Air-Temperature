@@ -49,7 +49,7 @@
     ["esp:5", "led_g:A", "green", []],
     ["led_g:C", "res_g:1", "black", []],
     ["res_g:2", "esp:GND.1", "black", []],
-    ["esp:23", "fan_led:A", "blue", []],
+    ["esp:27", "fan_led:A", "blue", []],
     ["fan_led:C", "fan_res:1", "black", []],
     ["fan_res:2", "esp:GND.1", "black", []]
   ],
