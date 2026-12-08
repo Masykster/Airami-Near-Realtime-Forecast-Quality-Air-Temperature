@@ -111,8 +111,7 @@ def build_context(
 
 def ask(settings: LlmSettings, context: str, conversation: list[dict]) -> str:
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "system", "content": f"CONTEXT\n{context}"},
+        {"role": "system", "content": f"{SYSTEM_PROMPT}\n\nCONTEXT\n{context}"},
         *conversation[-10:],
     ]
     headers = {"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {}
