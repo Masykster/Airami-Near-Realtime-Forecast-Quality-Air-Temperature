@@ -6,119 +6,168 @@ import streamlit as st
 
 from airami.config import COMMANDS, LABELS, OFFLINE_AFTER_S, TIMEZONE
 from airami.model import load_metrics
-from airami.ui import STATUS_BADGES, STATUS_ICONS, controls_unlocked, forecaster, line_chart, link, prediction_chart
+from airami.ui import condition_label, controls_unlocked, device_state, forecaster, led_panel, link, trend_chart
 
 runtime = link()
 
-st.header("Live monitor")
+# (column, label, unit, decimals, delta colour): a rise in heat or gas is the bad direction.
+SENSORS = [
+    ("temperature", "Temperature", " °C", 1, "inverse"),
+    ("humidity", "Humidity", " %", 0, "off"),
+    ("mq2", "Gas · MQ-2 ADC", "", 0, "inverse"),
+    ("light", "Light · LDR ADC", "", 0, "off"),
+]
+COMMAND_GROUPS = {
+    "Mode": (":material/tune:", ("MODE_AUTO", "MODE_MANUAL")),
+    "LEDs": (":material/lightbulb:", ("ON", "OFF")),
+    "Vent": (":material/window:", ("VENT_OPEN", "VENT_CLOSE")),
+}
+
+st.header("Live monitor", anchor=False)
+
+
+def local_time(ts: float) -> pd.Timestamp:
+    return pd.Timestamp(ts, unit="s", tz="UTC").tz_convert(TIMEZONE)
+
+
+def change(value: float, before: float, unit: str, digits: int, reference: str) -> tuple[str, bool]:
+    """A delta that names what it compares to; False when it rounds to no change."""
+    difference = round(value - before, digits)
+    if difference == 0:
+        return f"no change vs {reference}", False
+    return f"{difference:+.{digits}f}{unit} vs {reference}", True
+
+
+def sensor_row(latest: dict, recent: pd.DataFrame) -> None:
+    minute_ago = recent[recent["ts"] <= latest["ts"] - 60]
+    for column, (name, label, unit, digits, delta_color) in zip(st.columns(4), SENSORS):
+        value = latest[name]
+        before = None if minute_ago.empty else minute_ago[name].iloc[-1]
+        delta, moved = None, False
+        if value is not None and before is not None and not pd.isna(before):
+            delta, moved = change(value, before, unit, digits, "1 min ago")
+        column.metric(
+            label,
+            "–" if value is None else f"{value:.{digits}f}{unit}",
+            delta,
+            delta_color=delta_color if moved else "off",
+            delta_arrow="auto" if moved else "off",
+            border=True,
+        )
 
 
 @st.fragment(run_every="2s")
 def live_panel():
     latest = runtime.store.latest()
     if latest is None:
-        st.info("Waiting for telemetry. Power on the ESP32 or turn on simulation mode in the sidebar.")
+        st.info("Waiting for telemetry. Power on the ESP32 or turn on the virtual device in the sidebar.")
         return
 
     age = time.time() - latest["ts"]
     source = "Simulation" if latest["source"] == "sim" else "ESP32"
     if age > OFFLINE_AFTER_S:
-        st.warning(f"{source} offline: last reading {age:.0f} s ago.", icon=":material/signal_disconnected:")
+        st.warning(f"{source} offline, last reading {age:.0f} s ago", icon=":material/signal_disconnected:")
     else:
         st.caption(f":material/sensors: {source} · updated {age:.0f} s ago")
 
-    sensors = st.columns(4)
-    sensors[0].metric("Temperature", f"{latest['temperature']:.1f} °C" if latest["temperature"] is not None else "–")
-    sensors[1].metric("Humidity", f"{latest['humidity']:.0f} %" if latest["humidity"] is not None else "–")
-    sensors[2].metric("Gas (MQ-2 ADC)", f"{latest['mq2']:.0f}" if latest["mq2"] is not None else "–")
-    sensors[3].metric("Light (LDR ADC)", f"{latest['light']:.0f}" if latest["light"] is not None else "–")
+    recent = runtime.store.history(time.time() - 600, source=latest["source"])
+    forecast = forecaster().predict(recent)
+    trained = load_metrics()
 
-    prediction_col, actuator_col = st.columns([3, 2])
-    with prediction_col, st.container(border=True):
-        label = latest["prediction"]
-        if label:
-            st.markdown(
-                f"#### {STATUS_ICONS[label]} :{STATUS_BADGES[label]}[{label}]  \n"
-                f"Model confidence **{latest['confidence']:.0%}** · "
-                + ("computed on the ESP32" if latest["inference"] == "edge" else "computed by the dashboard")
+    status_col, device_col = st.columns([3, 2])
+    with status_col, st.container(border=True, height="stretch"):
+        if latest["prediction"]:
+            led_panel(
+                latest["prediction"],
+                latest["confidence"],
+                json.loads(latest["probabilities"]),
+                "classified on the ESP32" if latest["inference"] == "edge" else "classified by the dashboard",
             )
-            for name, probability in json.loads(latest["probabilities"]).items():
-                st.progress(probability, text=f"{name} {probability:.0%}")
-            if (metrics := load_metrics()) and metrics["synthetic"]:
-                st.caption(":material/science: Model trained on synthetic data (development only)")
+            if trained and trained["synthetic"]:
+                st.caption(":material/science: Model trained on synthetic data, for development only")
         else:
             st.markdown("#### No prediction")
             st.caption("Train a model on the Model page. Predictions appear for new readings once it exists.")
 
-    with actuator_col, st.container(border=True):
+    with device_col, st.container(border=True):
         st.markdown("#### Device state")
-        fan = "–" if latest["fan"] is None else ("On" if latest["fan"] else "Off")
-        st.markdown(
-            f"Mode **{latest['mode'] or '–'}**  \n"
-            f"LED **{latest['led'] or '–'}**  \n"
-            f"Vent **{latest['vent'] or '–'}**  \n"
-            f"Fan **{fan}**"
-        )
-        if latest["wrs"] is not None:
-            st.caption(f"WRS index {latest['wrs']:.1f} · actuated status {latest['device_status'] or 'n/a'}")
+        device_state(latest)
         if latest["engine"] == "wrs-fallback":
-            st.warning("No edge_model.py on the ESP32: it is using the WRS rule fallback.", icon=":material/memory:")
-        elif latest["device_model"]:
-            trained = load_metrics()
-            if trained and trained["trained_at"] != latest["device_model"]:
-                st.warning(
-                    "The ESP32 runs an older model than the dashboard's. Export it on the Model page and upload it.",
-                    icon=":material/sync_problem:",
-                )
+            st.warning("No edge_model.py on the ESP32, so it uses the WRS rule fallback", icon=":material/memory:")
+        elif latest["device_model"] and trained and trained["trained_at"] != latest["device_model"]:
+            st.warning(
+                "The ESP32 runs an older model than the dashboard. Export it on the Model page and upload it.",
+                icon=":material/sync_problem:",
+            )
 
-    recent = runtime.store.history(time.time() - 600, source=latest["source"])
-    forecast = forecaster().predict(recent)
+    sensor_row(latest, recent)
+
     with st.container(border=True):
-        st.markdown("#### Forecast: next 5 minutes")
+        st.markdown("#### Forecast · in 5 minutes")
         if forecast is None:
-            st.caption("Needs a trained forecast model (Model page) and 2 minutes of continuous readings.")
+            st.caption("Needs a trained forecast model (Model page) and 2 minutes of continuous readings")
         else:
             label_col, temperature_col, gas_col = st.columns(3)
-            label_col.markdown(
-                f"{STATUS_ICONS[forecast.label]} :{STATUS_BADGES[forecast.label]}[**{forecast.label}**]  \n"
-                f"Confidence **{forecast.confidence:.0%}**"
-            )
+            with label_col:
+                condition_label(forecast.label, forecast.confidence)
             temperature, sg = forecast.values["temperature"], forecast.values["sg"]
-            temperature_col.metric(
-                "Temperature", f"{temperature:.1f} °C", f"{temperature - latest['temperature']:+.1f} °C", delta_color="inverse"
-            )
-            gas_col.metric("Gas score (SG)", f"{sg:.0f}", f"{sg - latest['sg']:+.0f}", delta_color="inverse")
+            for column, label, value, now, unit, digits in [
+                (temperature_col, "Temperature", temperature, latest["temperature"], " °C", 1),
+                (gas_col, "Gas score · SG", sg, latest["sg"], "", 0),
+            ]:
+                delta, moved = change(value, now, unit, digits, "now")
+                column.metric(
+                    label,
+                    f"{value:.{digits}f}{unit}",
+                    delta,
+                    delta_color="inverse" if moved else "off",
+                    delta_arrow="auto" if moved else "off",
+                )
             if latest["prediction"] and LABELS.index(forecast.label) > LABELS.index(latest["prediction"]):
-                st.warning(f"Conditions are forecast to worsen to {forecast.label} within 5 minutes.", icon=":material/trending_up:")
+                st.warning(f"Forecast to worsen to {forecast.label} within 5 minutes", icon=":material/trending_up:")
 
-    left, right = st.columns(2)
-    temperature_chart = line_chart(recent, {"temperature": "Temperature"}, "Temperature (last 10 min, dashed: forecast)", "°C")
-    if forecast and not recent.empty:
-        temperature_chart.add_scatter(
-            x=[recent["time"].iloc[-1], pd.Timestamp(forecast.at_ts, unit="s", tz="UTC").tz_convert(TIMEZONE)],
-            y=[recent["temperature"].iloc[-1], forecast.values["temperature"]],
-            name="Forecast",
-            mode="lines+markers",
-            line={"width": 2, "dash": "dash", "color": "#257de0"},
-            marker={"size": 8},
-            showlegend=False,
-        )
-    left.plotly_chart(temperature_chart, key="t")
-    right.plotly_chart(line_chart(recent, {"humidity": "Humidity"}, "Humidity (last 10 min)", "%"), key="h")
-    left.plotly_chart(line_chart(recent, {"mq2": "MQ-2"}, "Gas sensor (last 10 min)", "ADC"), key="g")
-    right.plotly_chart(prediction_chart(recent), key="p")
+    at = local_time(forecast.at_ts) if forecast else None
+    st.plotly_chart(
+        trend_chart(
+            recent,
+            "sg",
+            "Gas score (SG, 0-100), last 10 minutes",
+            height=320,
+            lead=True,
+            forecast=(at, forecast.values["sg"]) if forecast else None,
+            conditions=True,
+        ),
+        key="sg",
+    )
+    temperature_col, humidity_col, gas_col = st.columns(3)
+    temperature_col.plotly_chart(
+        trend_chart(
+            recent,
+            "temperature",
+            "Temperature (°C)",
+            unit=" °C",
+            digits=1,
+            forecast=(at, forecast.values["temperature"]) if forecast else None,
+        ),
+        key="t",
+    )
+    humidity_col.plotly_chart(trend_chart(recent, "humidity", "Humidity (%)", unit=" %"), key="h")
+    gas_col.plotly_chart(trend_chart(recent, "mq2", "Gas sensor (MQ-2, ADC)"), key="g")
+
 
 live_panel()
 
-st.subheader("Device control")
+st.subheader("Device control", anchor=False)
 if runtime.mqtt_settings is None:
     st.caption("Commands need an MQTT connection. Configure it in `.streamlit/secrets.toml`.")
 elif controls_unlocked():
-    st.caption("Any manual command puts the device in MANUAL mode; it returns to AUTO after 5 minutes.")
-    buttons = st.columns(len(COMMANDS))
-    for column, (command, title) in zip(buttons, COMMANDS.items()):
-        if column.button(title, width="stretch", disabled=not runtime.mqtt_connected):
-            if runtime.send_command(command):
-                st.toast(f"Sent {command}")
-            else:
-                st.toast(f"Could not send {command}: MQTT is not connected.")
+    st.caption("Any manual command switches the device to MANUAL. It returns to AUTO after 5 minutes.")
+    for column, (group, (icon, commands)) in zip(st.columns(len(COMMAND_GROUPS)), COMMAND_GROUPS.items()):
+        with column, st.container(border=True):
+            st.caption(f"{icon} {group}")
+            for button_col, command in zip(st.columns(len(commands)), commands):
+                if button_col.button(COMMANDS[command], key=command, width="stretch", disabled=not runtime.mqtt_connected):
+                    if runtime.send_command(command):
+                        st.toast(f"Sent {command}")
+                    else:
+                        st.toast(f"Could not send {command}: MQTT is not connected")

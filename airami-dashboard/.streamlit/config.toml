@@ -1,5 +1,100 @@
 [server]
 runOnSave = false
+# Serves static/ (the self-hosted IBM Plex fonts) at app/static/.
+enableStaticServing = true
 
 [browser]
 gatherUsageStats = false
+
+[client]
+# Hides Deploy and the developer menu entries; viewers keep Settings (light/dark theme).
+toolbarMode = "viewer"
+
+# Graphite surfaces, one cobalt accent. Status colour appears only as the device's own LED
+# colours (green, yellow, red); keep them in step with STATUS_COLORS in airami/ui.py.
+[theme]
+font = "IBM Plex Sans"
+headingFont = "IBM Plex Sans"
+codeFont = "IBM Plex Mono"
+baseFontSize = 15
+headingFontSizes = ["2rem", "1.875rem", "1.25rem", "1rem", "0.875rem", "0.8rem"]
+headingFontWeights = [500, 500, 500, 500, 500, 500]
+metricValueFontSize = "1.875rem"
+metricValueFontWeight = 500
+baseRadius = "10px"
+buttonRadius = "8px"
+paddingTop = "2.5rem"
+showSidebarBorder = true
+chartCategoricalColors = ["#2b63d9", "#85858d", "#b8b8be", "#55555c"]
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/ibm-plex-sans-latin-400-normal.woff2"
+weight = "400"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/ibm-plex-sans-latin-500-normal.woff2"
+weight = "500"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/ibm-plex-sans-latin-600-normal.woff2"
+weight = "600"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/ibm-plex-mono-latin-400-normal.woff2"
+weight = "400"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/ibm-plex-mono-latin-500-normal.woff2"
+weight = "500"
+style = "normal"
+
+[theme.light]
+primaryColor = "#2b63d9"
+backgroundColor = "#fafafa"
+secondaryBackgroundColor = "#f0f0f1"
+textColor = "#171717"
+borderColor = "#e4e4e7"
+linkColor = "#2b63d9"
+dataframeHeaderBackgroundColor = "#f4f4f5"
+blueColor = "#2b63d9"
+blueTextColor = "#2450b8"
+greenColor = "#0aac23"
+greenTextColor = "#13803a"
+yellowColor = "#fbb315"
+yellowTextColor = "#8a5a00"
+redColor = "#dc3c3d"
+redTextColor = "#b42323"
+
+[theme.light.sidebar]
+backgroundColor = "#f4f4f5"
+secondaryBackgroundColor = "#e9e9eb"
+
+[theme.dark]
+primaryColor = "#3b72e0"
+backgroundColor = "#141415"
+secondaryBackgroundColor = "#232325"
+textColor = "#ededed"
+borderColor = "#2a2a2c"
+linkColor = "#8fb0f2"
+dataframeHeaderBackgroundColor = "#19191b"
+blueColor = "#3b72e0"
+blueTextColor = "#8fb0f2"
+greenColor = "#0aac23"
+greenTextColor = "#4cc38a"
+yellowColor = "#fbb315"
+yellowTextColor = "#f5c451"
+redColor = "#dc3c3d"
+redTextColor = "#f07a7b"
+
+[theme.dark.sidebar]
+backgroundColor = "#0f0f10"
+secondaryBackgroundColor = "#1c1c1e"

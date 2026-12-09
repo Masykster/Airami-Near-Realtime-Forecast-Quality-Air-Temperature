@@ -9,6 +9,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 st.set_page_config(page_title="Airami Dashboard", page_icon=":material/air:", layout="wide")
 st.logo(":material/air:", size="large")
+# Live figures keep their width while they update.
+st.html("<style>[data-testid='stMetricValue'],[data-testid='stMetricDelta']{font-variant-numeric:tabular-nums}</style>")
 
 navigation = st.navigation(
     [
@@ -23,28 +25,39 @@ navigation = st.navigation(
 runtime = link()
 bot = telegram_bot()
 
-with st.sidebar:
-    st.title("Airami v3")
-    st.caption("Indoor smoke-exposure monitor")
 
-    st.subheader("Data sources")
+def connection_lines() -> tuple[str, str]:
+    """One quiet line per link; colour only when something is wrong."""
     if settings().mqtt is None:
-        st.caption(":material/cloud_off: MQTT not configured (see README)")
+        mqtt = ":gray[:material/cloud_off: MQTT · not configured]", "MQTT: add an [mqtt] section to secrets.toml (see README)"
     elif runtime.mqtt_connected:
-        st.caption(f":material/cloud_done: MQTT connected to `{settings().mqtt.telemetry_topic}`")
+        mqtt = ":material/cloud_done: MQTT · connected", f"MQTT: subscribed to `{settings().mqtt.telemetry_topic}`"
     else:
-        st.caption(f":material/cloud_off: MQTT disconnected{f' ({runtime.mqtt_error})' if runtime.mqtt_error else ''}")
+        mqtt = ":red[:material/cloud_off: MQTT · disconnected]", f"MQTT: {runtime.mqtt_error or 'reconnecting'}"
 
     if bot is None:
-        st.caption(":material/send: Telegram bot not configured")
+        telegram = ":gray[:material/send: Telegram · not configured]", "Telegram: no bot token in secrets.toml"
     elif bot.error:
-        st.caption(f":material/error: Telegram: {bot.error}")
+        telegram = ":red[:material/error: Telegram · error]", f"Telegram: {bot.error}"
     elif bot.polling:
-        st.caption(f":material/send: Telegram bot online · {len(bot.settings.control_chat_ids)} control chat(s)")
+        telegram = ":material/send: Telegram · online", f"Telegram: {len(bot.settings.control_chat_ids)} control chat(s)"
     else:
-        st.caption(":material/send: Telegram bot starting…")
+        telegram = ":gray[:material/send: Telegram · starting]", "Telegram: starting"
+    return f"{mqtt[0]}  \n{telegram[0]}", f"{mqtt[1]}  \n{telegram[1]}"
 
-    simulate = st.toggle("Simulation mode", value=runtime.simulator.running, help="Feed the dashboard from a virtual device.")
+
+with st.sidebar:
+    st.caption("Airami v3 · indoor smoke-exposure monitor")
+
+    if runtime.recording_label:
+        st.error(f"Recording ESP32 readings as **{runtime.recording_label}**", icon=":material/fiber_manual_record:")
+
+    st.caption("Connections")
+    lines, details = connection_lines()
+    st.markdown(lines, help=details)
+
+    st.caption("Simulation")
+    simulate = st.toggle("Virtual device", value=runtime.simulator.running, help="Feeds the dashboard from a virtual device")
     if simulate and not runtime.simulator.running:
         runtime.simulator.start()
     elif not simulate and runtime.simulator.running:
@@ -53,8 +66,5 @@ with st.sidebar:
         runtime.simulator.scenario = st.selectbox(
             "Scenario", list(SCENARIOS), index=list(SCENARIOS).index(runtime.simulator.scenario)
         )
-
-    if runtime.recording_label:
-        st.warning(f"Recording device data as **{runtime.recording_label}**", icon=":material/fiber_manual_record:")
 
 navigation.run()

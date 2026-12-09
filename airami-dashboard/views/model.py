@@ -7,6 +7,7 @@ from airami.forecast import load_forecast_metrics, train_forecast
 from airami.edge import EDGE_MODEL_PATH, render
 from airami.model import MODEL_FILE, ModelFile, load_metrics, train
 from airami.synthetic import SYNTHETIC_DATASET_PATH, generate
+from airami.ui import ACCENT, GRID_COLOR, style_figure
 
 st.header("Model")
 st.markdown(
@@ -60,13 +61,9 @@ def confusion_chart(matrix: list[list[int]], labels: list[str], title: str) -> g
             showscale=False,
         )
     )
-    figure.update_layout(
-        title={"text": title, "font": {"size": 14}},
-        xaxis={"title": "Predicted"},
-        yaxis={"title": "Actual", "autorange": "reversed"},
-        height=340,
-        margin={"l": 10, "r": 10, "t": 40, "b": 10},
-    )
+    style_figure(figure, title, 340)
+    figure.update_xaxes(title="Predicted")
+    figure.update_yaxes(title="Actual", autorange="reversed", gridcolor="rgba(0,0,0,0)")
     return figure
 
 
@@ -113,13 +110,10 @@ def show_classifier():
 
     with importance_col:
         importance = pd.Series(metrics["feature_importance"]).sort_values()
-        bars = go.Figure(go.Bar(x=importance.values, y=importance.index, orientation="h", marker_color="#257de0"))
-        bars.update_layout(
-            title={"text": "Feature importance", "font": {"size": 14}},
-            height=340,
-            margin={"l": 10, "r": 10, "t": 40, "b": 10},
-            xaxis={"gridcolor": "rgba(128,128,128,0.15)"},
-        )
+        bars = go.Figure(go.Bar(x=importance.values, y=importance.index, orientation="h", marker_color=ACCENT))
+        style_figure(bars, "Feature importance", 340)
+        bars.update_xaxes(showgrid=True, gridcolor=GRID_COLOR)
+        bars.update_yaxes(showgrid=False)
         st.plotly_chart(bars)
 
     st.subheader("Per-class results")
