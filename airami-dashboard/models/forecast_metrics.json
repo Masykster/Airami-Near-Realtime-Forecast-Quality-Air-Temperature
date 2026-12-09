@@ -1,10 +1,10 @@
 {
-  "trained_at": "2026-12-06T03:35:30+00:00",
-  "dataset": "realtime_dataset.csv",
-  "synthetic": true,
+  "trained_at": "2026-12-09T21:08:21+00:00",
+  "dataset": "forecast.csv",
+  "synthetic": false,
   "horizon_s": 300,
-  "samples": 1420,
-  "sessions": 12,
+  "samples": 1541,
+  "sessions": 13,
   "cv_folds": 5,
   "labels": [
     "AMAN",
@@ -12,42 +12,42 @@
     "BAHAYA"
   ],
   "model": {
-    "accuracy": 0.9802816901408451,
-    "precision_macro": 0.977141117951502,
-    "recall_macro": 0.9781339984594203,
-    "f1_macro": 0.9776355539378546
+    "accuracy": 0.9688513951979234,
+    "precision_macro": 0.9616946412310353,
+    "recall_macro": 0.963699509767825,
+    "f1_macro": 0.962474475910081
   },
   "baseline": {
-    "accuracy": 0.9274647887323944,
-    "precision_macro": 0.9314459829630123,
-    "recall_macro": 0.9102371405415358,
-    "f1_macro": 0.9189617452959316
+    "accuracy": 0.927319922128488,
+    "precision_macro": 0.9248034764465602,
+    "recall_macro": 0.9127222642825704,
+    "f1_macro": 0.9177253491935605
   },
   "confusion_matrix": [
     [
-      719,
+      816,
       11,
-      1
+      9
     ],
     [
-      10,
-      303,
-      3
+      12,
+      298,
+      12
     ],
     [
       0,
-      3,
-      370
+      4,
+      379
     ]
   ],
   "mae": {
     "temperature": {
-      "model": 0.6963138744478625,
-      "persistence": 1.133450704225352
+      "model": 0.7076428797666453,
+      "persistence": 1.0698247890979882
     },
     "sg": {
-      "model": 4.049989000392789,
-      "persistence": 11.210845070422536
+      "model": 4.302800617135475,
+      "persistence": 10.409669046073978
     }
   }
 }
