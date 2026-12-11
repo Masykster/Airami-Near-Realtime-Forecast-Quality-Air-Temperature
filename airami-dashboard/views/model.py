@@ -139,10 +139,12 @@ def show_classifier():
         "Download edge_model.py", source.encode(), file_name="edge_model.py", mime="text/x-python", width="stretch"
     )
     st.code(
-        "mpy-cross edge_model.py            # optional: precompile, saves RAM on the ESP32\n"
-        "mpremote cp edge_model.mpy :edge_model.mpy   # or: mpremote cp edge_model.py :edge_model.py\n"
-        "mpremote reset",
+        "tools/deploy   # from the firmware folder: precompiles and uploads firmware + model, then resets",
         language="bash",
+    )
+    st.caption(
+        "Upload precompiled `.mpy`, not the `.py` source: compiling on the ESP32 takes the RAM "
+        "the TLS connection to the broker needs."
     )
 
     st.subheader("Data cleaning")

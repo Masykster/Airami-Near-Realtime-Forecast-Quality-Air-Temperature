@@ -108,11 +108,11 @@ flowchart LR
    ```bash
    mpremote cp emqxsl-ca.crt :emqxsl-ca.crt
    mpremote cp config.py :config.py
-   mpremote cp edge_model.py :edge_model.py   # model AI dari dasbor (Model > Deploy to the ESP32)
-   mpremote cp main.py :main.py
-   mpremote reset
+   tools/deploy   # main.py + edge_model.py (model AI dari dasbor) dikompilasi ke .mpy, diunggah, lalu reset
    mpremote repl
    ```
+
+   Jangan unggah `main.py` atau `edge_model.py` mentah: kompilasi di ESP32 menghabiskan RAM yang dibutuhkan TLS, sehingga koneksi MQTT gagal (`certificate is not correctly signed by the trusted CA`, `ENOMEM`, atau macet). `tools/deploy` memakai `mpy-cross` (dari PATH, atau lewat `uvx`) dan memasang `main.py` kecil di board yang menjalankan `firmware.mpy`.
 
 Saat boot, OLED menampilkan hitung mundur pemanasan MQ-2 selama 120 detik (`GAS_WARMUP_S`), lalu mengkalibrasi baseline gas dan cahaya. Nyalakan perangkat di udara bersih. MQ-2 baru sebaiknya di-*burn-in* 24 jam sebelum dipakai.
 

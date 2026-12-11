@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Upload the firmware and edge model to the ESP32 as precompiled .mpy bytecode, then reset.
+#   tools/deploy                     (PORT=/dev/ttyUSB1 tools/deploy for another port)
+#
+# Why precompiled: compiling main.py (and edge_model.py) on the device grows MicroPython's heap
+# by ~30 KiB, taken from the same RAM the TLS stack needs; the MQTT handshake then fails with
+# "certificate is not correctly signed by the trusted CA", ENOMEM, or hangs. The device's
+# main.py becomes a two-line stub that runs the precompiled firmware.mpy.
+# config.py and emqxsl-ca.crt are uploaded separately (see README).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PORT="${PORT:-/dev/ttyUSB0}"
+
+if [[ ! -e "$PORT" ]]; then
+    echo "ESP32 not found at $PORT: check the USB cable (or set PORT=...)" >&2
+    exit 1
+fi
+if command -v mpy-cross >/dev/null; then
+    MPY_CROSS=(mpy-cross)
+else
+    MPY_CROSS=(uvx --from mpy-cross mpy-cross)
+fi
+
+build="$(mktemp -d)"
+trap 'rm -rf "$build"' EXIT
+
+"${MPY_CROSS[@]}" -o "$build/firmware.mpy" "$ROOT/main.py"
+printf 'import firmware\nfirmware.run()\n' > "$build/main.py"
+upload=(cp "$build/firmware.mpy" :firmware.mpy + cp "$build/main.py" :main.py)
+
+if [[ -f "$ROOT/edge_model.py" ]]; then
+    "${MPY_CROSS[@]}" -o "$build/edge_model.mpy" "$ROOT/edge_model.py"
+    upload+=(+ cp "$build/edge_model.mpy" :edge_model.mpy)
+else
+    echo "No edge_model.py: the firmware will run on the WRS fallback rule" >&2
+fi
+
+# MicroPython imports a .py before an .mpy of the same name: drop a stale edge_model.py.
+cleanup='import os
+try:
+    os.remove("edge_model.py")
+except OSError:
+    pass'
+
+mpremote connect "$PORT" "${upload[@]}" + exec "$cleanup" + reset
+echo "Deployed to $PORT. Watch the log with: mpremote connect $PORT repl"

@@ -131,8 +131,10 @@ prediction even without WiFi, as the guideline requires.
 1. Train on the Model page, then press **Write edge_model.py next to the firmware** (or run
    `uv run python -m airami.edge`). The forest is exported as compact `array` tables plus a
    small tree-walking function; tests check it reproduces the dashboard's probabilities.
-2. Optional, saves RAM: `mpy-cross edge_model.py` (from `pip install mpy-cross`).
-3. Upload and restart: `mpremote cp edge_model.py :edge_model.py` (or the `.mpy`), then `mpremote reset`.
+2. Upload and restart from the firmware folder: `tools/deploy`. It precompiles `main.py` and
+   `edge_model.py` to `.mpy` with `mpy-cross` and uploads them. Don't upload the `.py`
+   sources: compiling them on the ESP32 takes the RAM the TLS connection to the broker needs,
+   and MQTT then fails ("certificate is not correctly signed by the trusted CA", `ENOMEM`).
 
 The firmware then:
 
